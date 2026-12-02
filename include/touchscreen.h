@@ -12,12 +12,14 @@
   #define DISPLAY_PORTRAIT_MODE 0//2
   #define SCREEN_WIDTH 240
   #define SCREEN_HEIGHT 320
-  #define h 11 //высота строки для след строки
   int x, y, z; // Touchscreen coordinates: (x, y) and pressure (z)
   #define FRAME_X 143 // Button position and size 
   #define FRAME_Y 266
   #define FRAME_W 100//size
   #define FRAME_H 50
+
+  extern int printY=20;
+  extern int h=11;//высота строки для след строки
 
   void touchscreen_init()
     {
@@ -29,4 +31,6 @@
         tft.setTextColor(TFT_GREEN); tft.drawCentreString("Events log:", 120, 0, 2);
         tft.fillRect(FRAME_X, FRAME_Y, FRAME_W, FRAME_H, TFT_GREEN); tft.setTextSize(2); tft.setTextColor(TFT_BLACK);
         tft.drawString("Send msg", FRAME_X+ 2, 291);
+
+        tft.setTextSize(1); tft.setTextColor(TFT_GREEN, TFT_BLACK);
     }
