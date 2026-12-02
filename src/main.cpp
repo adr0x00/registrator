@@ -10,7 +10,7 @@
 //bluetooth includes:
 #include "NimBLEDevice.h"
 #include "bluetooth_funct.h"
-uint8_t latestMessageID[4]={0,0,0,0};
+uint8_t latestMessageID[4]={0,0,0,0};//old
 
 // put function declarations here:
 int myFunction(int, int);
@@ -39,70 +39,44 @@ void setup() {
     //блютус инит
     #include "bluetooth_init.h"
 
-    
 }
 
 void loop() {
   // put your main code here, to run repeatedly:
-
-  
-  if (pClient != nullptr && pClient->isConnected()) {
-        auto pAncsService = pClient->getService(ancsServiceUUID);
-        if (pAncsService == nullptr) {  Serial.printf("Failed to find our service UUID: %s\n", ancsServiceUUID.toString().c_str()); return; }
-        // Obtain a reference to the characteristic in the service of the remote BLE server.
-        auto pNotificationSourceCharacteristic = pAncsService->getCharacteristic(notificationSourceCharacteristicUUID);
-        if (pNotificationSourceCharacteristic == nullptr) { Serial.printf("Failed to find our characteristic UUID: %s\n", notificationSourceCharacteristicUUID.toString().c_str()); return; }
-        // Obtain a reference to the characteristic in the service of the remote BLE server.
-        auto pControlPointCharacteristic = pAncsService->getCharacteristic(controlPointCharacteristicUUID);
-        if (pControlPointCharacteristic == nullptr) { Serial.printf("Failed to find our characteristic UUID: %s\n", controlPointCharacteristicUUID.toString().c_str()); return; }
-        // Obtain a reference to the characteristic in the service of the remote BLE server.
-        auto pDataSourceCharacteristic = pAncsService->getCharacteristic(dataSourceCharacteristicUUID);
-        if (pDataSourceCharacteristic == nullptr) { Serial.printf("Failed to find our characteristic UUID: %s\n", dataSourceCharacteristicUUID.toString().c_str()); return; }
-        pDataSourceCharacteristic->subscribe(true, dataSourceNotifyCallback);
-        pNotificationSourceCharacteristic->subscribe(true, NotificationSourceNotifyCallback);
-
-        while (1) {
-            if (pendingNotification || incomingCall) {
-                // CommandID: CommandIDGetNotificationAttributes
-                // 32bit uid
-                // AttributeID
-                Serial.println("Requesting details...");
-                uint8_t val[8] =
-                    {0x0, latestMessageID[0], latestMessageID[1], latestMessageID[2], latestMessageID[3], 0x0, 0x0, 0x10};
-                pControlPointCharacteristic->writeValue(val, 6, true); // Identifier
-                val[5] = 0x1;
-                pControlPointCharacteristic->writeValue(val, 8, true); // Title
-                val[5] = 0x3;
-                pControlPointCharacteristic->writeValue(val, 8, true); // Message
-                val[5] = 0x5;
-                pControlPointCharacteristic->writeValue(val, 6, true); // Date
-
-                while (incomingCall) { if (Serial.available() > 0) { acceptCall = Serial.read(); Serial.println((char)acceptCall); }
-
-                    if (acceptCall == 49) { // call accepted , get number 1 from serial
-                        const uint8_t vResponse[] =
-                            {0x02, latestMessageID[0], latestMessageID[1], latestMessageID[2], latestMessageID[3], 0x00};
-                        pControlPointCharacteristic->writeValue((uint8_t*)vResponse, 6, true);
-
-                        acceptCall = 0;
-                        // incomingCall = false;
-                    } else if (acceptCall == 48) { // call rejected , get number 0 from serial
-                        const uint8_t vResponse[] =
-                            {0x02, latestMessageID[0], latestMessageID[1], latestMessageID[2], latestMessageID[3], 0x01};
-                        pControlPointCharacteristic->writeValue((uint8_t*)vResponse, 6, true);
-
-                        acceptCall   = 0;
-                        incomingCall = false;
-                    }
-                }
-
-                pendingNotification = false;
-            }
-            delay(1);
+    // Если в Serial монитор ввели текст — отправляем его по BLE на телефон
+    if (deviceConnected && Serial.available()) {
+        String input = Serial.readStringUntil('\n');
+        input.trim(); // Убираем лишние символы переноса строки
+        
+        if (input.length() > 0) {
+            // Добавляем \n, чтобы терминал на телефоне красиво переносил строки
+            String payload = input + "\n"; 
+            pTxCharacteristic->setValue((uint8_t*)payload.c_str(), payload.length());
+            pTxCharacteristic->notify();
+            
+            Serial.print("Serial -> BLE: ");
+            Serial.println(input);
         }
     }
-    delay(1);
-    
+    delay(10);
+
+//обработка тача
+  if (touchscreen.touched()) { // Checks if Touchscreen was touched, and prints X, Y and Pressure (Z) info on the TFT display and Serial Monitor
+    TS_Point p = touchscreen.getPoint(); // Get Touchscreen points
+    // Calibrate Touchscreen points with map function to the correct width and height // see my calibration sketch to get the data 'Esp32_CYD_Tft_Ili9341_TouchCalibration_v02'
+    x = map(p.x, 460, 3650, 1, SCREEN_WIDTH);
+    y = map(p.y, 380, 3818, 1, SCREEN_HEIGHT);
+    z = p.z;
+
+    if ((x > FRAME_X) && (x < (FRAME_X + FRAME_W))) {
+      if ((y > FRAME_Y) && (y < (FRAME_Y + FRAME_H))) { //отправить по блютус
+                                                        String msg = "test text from ESP";
+                                                        pTxCharacteristic->setValue(msg.c_str());
+                                                        pTxCharacteristic->notify();
+                                                        delay(500); // debounce 'button'
+                                                      }
+                                                    }
+  }
 }
 
 // put function definitions here:
