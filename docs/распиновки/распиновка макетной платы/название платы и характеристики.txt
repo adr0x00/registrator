@@ -1,0 +1,21 @@
+Комплект макетной платы
+ESP32-S3-DevKitC-1
+2,8-дюймовым TFT LCD
+BT 2,4G Wi-Fi-модулем
+CH340C
+Type-C
+8 МБ PSRAM
+16 МБ FLASH
+N16R8 42Pi
+KIT
+
+
+
+ESP32-S3-DevKitC-1 2,8 TFT LCD
+BT 2,4G Wi-Fi-модулем
+CH340C
+Type-C
+8 МБ PSRAM
+16 МБ FLASH
+N16R8 42Pi
+KIT

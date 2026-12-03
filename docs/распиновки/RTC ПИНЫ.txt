@@ -1,0 +1,6 @@
+RTC: DS1302 (трёхпроводной интерфейс)
+
+
+GPIO4 - Red	-CLK
+GPIO5 - Orange	-DAT
+GPIO6 - Yellow	-RST
