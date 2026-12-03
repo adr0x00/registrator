@@ -4,6 +4,11 @@
 //includes:
 
 #include <Arduino.h>
+
+#ifdef use_touchscreen
+  #include "touchscreen.h"
+#endif
+
 #include "ADS1115.h"//ADC library
 using namespace ADS1115;
 ADS1115_ADC adc(I2CAddress::Gnd);// Using default Wire object
@@ -11,17 +16,21 @@ ADS1115_ADC adc(I2CAddress::Gnd);// Using default Wire object
 int timing=0; //счетчик секунд для опроса ADC
 Status status; // переменная для хранения статуса работы ADC
 
-#ifdef use_touchscreen
-  #include "touchscreen.h"
-#endif
+void printADCerror(Status status) // Handle the error // Print the error
+  {
+                                      if(status==Status::DataTooLong)             tft.drawString("Start conversation err: DataTooLong",             5, printY+=h); 
+                                else  if(status==Status::ReceivedNackOnTxAddress) tft.drawString("Start conversation err: ReceivedNackOnTxAddress", 5, printY+=h);
+                                else  if(status==Status::ReceivedNackOnTxData)    tft.drawString("Start conversation err: ReceivedNackOnTxData",    5, printY+=h);
+                                else  if(status==Status::OtherError)              tft.drawString("Start conversation err: OtherError",              5, printY+=h);
+                                else  if(status==Status::Timeout)                 tft.drawString("Start conversation err: Timeout",                 5, printY+=h);
+                                else  if(status==Status::FailedToRequestBytes)    tft.drawString("Start conversation err: FailedToRequestBytes",    5, printY+=h);
+                                else  if(status==Status::ChannelOutOfRange)       tft.drawString("Start conversation err: ChannelOutOfRange",       5, printY+=h); 
+  }
 
 //bluetooth includes:
 #include "NimBLEDevice.h"
 #include "bluetooth_funct.h"
 uint8_t latestMessageID[4]={0,0,0,0};//old
-
-
-
 // put function declarations here:
 int myFunction(int, int);
 
@@ -44,31 +53,17 @@ void setup() {
     //блютус инит
     #include "bluetooth_init.h"
 
-
-
     //инит ADC
     Wire.begin(42, 41); // SDA = 42, SCL = 41// Initialize I2C communication
     if (!adc.isConnected())   { tft.drawString( (String) "ADC connect error",     5, printY+=h); } // Check if the ADC is connected
     else                      { tft.drawString( (String) "ADC connected",         5, printY+=h); }
     status = adc.init();// Initialize the ADC
-    if (status != Status::Ok) {       if(status==Status::DataTooLong)             tft.drawString("ADC init err: DataTooLong",             5, printY+=h); // Handle the error // Print the error
-                                else  if(status==Status::ReceivedNackOnTxAddress) tft.drawString("ADC init err: ReceivedNackOnTxAddress", 5, printY+=h);
-                                else  if(status==Status::ReceivedNackOnTxData)    tft.drawString("ADC init err: ReceivedNackOnTxData",    5, printY+=h);
-                                else  if(status==Status::OtherError)              tft.drawString("ADC init err: OtherError",              5, printY+=h);
-                                else  if(status==Status::Timeout)                 tft.drawString("ADC init err: Timeout",                 5, printY+=h);
-                                else  if(status==Status::FailedToRequestBytes)    tft.drawString("ADC init err: FailedToRequestBytes",    5, printY+=h);
-                                else  if(status==Status::ChannelOutOfRange)       tft.drawString("ADC init err: ChannelOutOfRange",       5, printY+=h); }
+    if (status != Status::Ok) { printADCerror(status); }
     else                      { tft.drawString( (String) "ADC initialized",       5, printY+=h); }// Print the error      
   
     // Start a single-shot conversion using the current Mux configuration
     Status status = adc.startContinuousConversion(3);//вход 3 //startSingleShotConversion();
-    if (status != Status::Ok) {       if(status==Status::DataTooLong)             tft.drawString("Start conversation err: DataTooLong",             5, printY+=h); // Handle the error // Print the error
-                                else  if(status==Status::ReceivedNackOnTxAddress) tft.drawString("Start conversation err: ReceivedNackOnTxAddress", 5, printY+=h);
-                                else  if(status==Status::ReceivedNackOnTxData)    tft.drawString("Start conversation err: ReceivedNackOnTxData",    5, printY+=h);
-                                else  if(status==Status::OtherError)              tft.drawString("Start conversation err: OtherError",              5, printY+=h);
-                                else  if(status==Status::Timeout)                 tft.drawString("Start conversation err: Timeout",                 5, printY+=h);
-                                else  if(status==Status::FailedToRequestBytes)    tft.drawString("Start conversation err: FailedToRequestBytes",    5, printY+=h);
-                                else  if(status==Status::ChannelOutOfRange)       tft.drawString("Start conversation err: ChannelOutOfRange",       5, printY+=h); }
+    if (status != Status::Ok) { printADCerror(status); }
     else                      { tft.drawString( (String) "Conversation started",       5, printY+=h); }// Print the error      
 
     timing=millis();
@@ -88,13 +83,7 @@ void loop() {
                               status = adc.readConversion(result);
                               //tft.drawString("End reading ADC", 5, printY+=h);
                                       // Handle the error
-  if (status != Status::Ok) {         if(status==Status::DataTooLong)             tft.drawString("Start conversation err: DataTooLong",             5, printY+=h); // Handle the error // Print the error
-                                else  if(status==Status::ReceivedNackOnTxAddress) tft.drawString("Start conversation err: ReceivedNackOnTxAddress", 5, printY+=h);
-                                else  if(status==Status::ReceivedNackOnTxData)    tft.drawString("Start conversation err: ReceivedNackOnTxData",    5, printY+=h);
-                                else  if(status==Status::OtherError)              tft.drawString("Start conversation err: OtherError",              5, printY+=h);
-                                else  if(status==Status::Timeout)                 tft.drawString("Start conversation err: Timeout",                 5, printY+=h);
-                                else  if(status==Status::FailedToRequestBytes)    tft.drawString("Start conversation err: FailedToRequestBytes",    5, printY+=h);
-                                else  if(status==Status::ChannelOutOfRange)       tft.drawString("Start conversation err: ChannelOutOfRange",       5, printY+=h); }
+  if (status != Status::Ok) {   printADCerror(status); }
     else                      { tft.drawString( (String) "ADC result: "+result,       5, printY+=h); }// Print the error      
                             }//end if timing
 
@@ -115,30 +104,8 @@ void loop() {
     }
     delay(10);
 
-//обработка тача
-/*
-  if (touchscreen.touched()) { // Checks if Touchscreen was touched, and prints X, Y and Pressure (Z) info on the TFT display and Serial Monitor
-    TS_Point p = touchscreen.getPoint(); // Get Touchscreen points
-    // Calibrate Touchscreen points with map function to the correct width and height // see my calibration sketch to get the data 'Esp32_CYD_Tft_Ili9341_TouchCalibration_v02'
-    x = map(p.x, 460, 3650, 1, SCREEN_WIDTH);
-    y = map(p.y, 380, 3818, 1, SCREEN_HEIGHT);
-    z = p.z;
-
-    if ((x > FRAME_X) && (x < (FRAME_X + FRAME_W))) {
-      if ((y > FRAME_Y) && (y < (FRAME_Y + FRAME_H))) { //отправить по блютус
-                                                        String msg = "test text from ESP";
-                                                        pTxCharacteristic->setValue(msg.c_str());
-                                                        pTxCharacteristic->notify();
-                                                        delay(500); // debounce 'button'
-                                                      }
-                                                    }
-  }//end if screen touched.
-  */
   //delay(100);
-  if(printY>300)printY=20;
+  if(printY>300) {  printY=20; tft.fillScreen(TFT_BLACK);
+                    tft.setTextColor(TFT_GREEN); tft.drawCentreString("Events log:", 120, 0, 2);
+                    tft.setTextSize(1); tft.setTextColor(TFT_GREEN, TFT_BLACK); }
 }//end loop()
-
-// put function definitions here:
-int myFunction(int x, int y) {
-  return x + y;
-}
