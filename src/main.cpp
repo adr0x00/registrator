@@ -5,6 +5,12 @@
 
 #include <Arduino.h>
 
+//RTC
+#include <ThreeWire.h>
+#include <RtcDS1302.h>
+ThreeWire myWire(5, 4, 6);// DAT, CLK, RST
+RtcDS1302<ThreeWire> Rtc(myWire);
+
 #ifdef use_touchscreen
   #include "touchscreen.h"
 #endif
@@ -41,6 +47,10 @@ void setup() {
 
   //serial init////////////////////////////////
   Serial.begin(115200); //delay(1000); Serial.println(PROGRAM_VERSION);
+
+  Rtc.Begin(); if (!Rtc.GetIsRunning()) { Rtc.SetIsRunning(true);
+                                          RtcDateTime compiled = RtcDateTime(__DATE__, __TIME__);
+                                          Rtc.SetDateTime(compiled); }
 
   //RGB LED indication/////////////////////////
   //neopixelWrite(RGB_PIN, 0, 0, 64); //rgbLedWrite(48/*38*/, 0, 64, 0);//адресный RGB светодиод - зажечь зеленый на 25%
@@ -83,8 +93,15 @@ void loop() {
                               status = adc.readConversion(result);
                               //tft.drawString("End reading ADC", 5, printY+=h);
                                       // Handle the error
-  if (status != Status::Ok) {   printADCerror(status); }
-    else                      { tft.drawString( (String) "ADC result: "+result,       5, printY+=h); }// Print the error      
+                              if (status != Status::Ok) {   printADCerror(status); }
+                                else                      { tft.drawString( (String) "ADC result: "+result,       5, printY+=h); }// Print the error      
+
+                              RtcDateTime now = Rtc.GetDateTime();
+
+                              String str=(String)now.Day() + "." + (String)now.Month() + "." + (String)now.Year() + " " +
+                                          (String)now.Hour() + ":" + (String)now.Minute() + ":" + (String)now.Second();
+                              tft.drawString(str, 5, printY+=h);
+                              //Serial.printf("%02u.%02u.%04u %02u:%02u:%02u\n", now.Day(), now.Month(), now.Year(), now.Hour(), now.Minute(), now.Second());
                             }//end if timing
 
     // Если в Serial монитор ввели текст — отправляем его по BLE на телефон
