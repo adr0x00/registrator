@@ -15,13 +15,13 @@ bool deviceConnected = false;
 class ServerCallbacks : public NimBLEServerCallbacks {
     void onConnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo) override {
         deviceConnected = true;
-        tft.drawString("BLE: Устройство подключено",5, printY+=h);
+        uniprint("BLE: Устройство подключено");
         
     }
 
     void onDisconnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo, int reason) override {
         deviceConnected = false;
-        tft.drawString("BLE: Устройство отключено",5, printY+=h);
+        uniprint("BLE: Устройство отключено");
     }
 };
 
@@ -30,15 +30,14 @@ class RxCallbacks : public NimBLECharacteristicCallbacks {
     void onWrite(NimBLECharacteristic* pCharacteristic, NimBLEConnInfo& connInfo) override {
         std::string rxValue = pCharacteristic->getValue();
         if (rxValue.length() > 0) {
-            tft.drawString( (String) "BLE -> Serial: " + rxValue.c_str(), 5, printY+=h);
-            
+            uniprint((String)"BLE -> Serial: " + rxValue.c_str());//
+
         }
     }
 };
 
 
-/*
-
+/* старый код который выводит уведомления с телефона на экран
 
 extern NimBLEUUID ancsServiceUUID("7905F431-B5CE-4E99-A40F-4B1E122D00D0");
 extern NimBLEUUID notificationSourceCharacteristicUUID("9FBF120D-6301-42D9-8C58-25E699A21DBD");

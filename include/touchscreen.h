@@ -28,10 +28,23 @@
         //touchscreenSPI.begin(XPT2046_CLK, XPT2046_MISO, XPT2046_MOSI, XPT2046_CS); // Start the SPI for the touchscreen and init the touchscreen
         //touchscreen.begin(touchscreenSPI);
         //touchscreen.setRotation(DISPLAY_PORTRAIT_MODE);// Set the Touchscreen rotation in portrait mode
+
+        #ifdef use_touchscreen
         tft.begin(); tft.setRotation(DISPLAY_PORTRAIT_MODE); tft.fillScreen(TFT_BLACK);
         tft.setTextColor(TFT_GREEN); tft.drawCentreString("Events log:", 120, 0, 2);
+        tft.setTextSize(1); tft.setTextColor(TFT_GREEN, TFT_BLACK);
+        #endif
+
         //tft.fillRect(FRAME_X, FRAME_Y, FRAME_W, FRAME_H, TFT_GREEN); tft.setTextSize(2); tft.setTextColor(TFT_BLACK);
         //tft.drawString("Send msg", FRAME_X+ 2, 291);
+    }
 
-        tft.setTextSize(1); tft.setTextColor(TFT_GREEN, TFT_BLACK);
+void uniprint(String str) // Print string to serial and display
+    {
+        if(use_touchscreen) {
+                              #ifdef use_touchscreen
+                              tft.drawString(str, 5, printY+=h);
+                              #endif
+                            }
+        else                Serial.println(str);
     }

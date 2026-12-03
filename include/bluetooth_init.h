@@ -47,4 +47,4 @@
     pAdvertising->enableScanResponse(true);
     pAdvertising->start();
 
-    tft.drawString("Ожидание подключения...",5, printY+=h);
+    uniprint("Ожидание подключения...");
