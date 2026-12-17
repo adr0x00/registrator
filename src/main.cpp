@@ -1,6 +1,12 @@
 #include <Arduino.h>
 #include "app.h"
+#include "portable/adc_port.h"
+
+#include "ADS1115.h"
+#include <Wire.h>
+
 #define LED_PIN 2
+#define ADS_ADDR 0x48
 
 Registrator reg;
 const float current = 3.0f;    
@@ -14,12 +20,64 @@ void blink_heartbeat(uint32_t interval_ms = 500) {
     digitalWrite(LED_PIN, !digitalRead(LED_PIN));
   }
 }
+// Функция сканирования шины I2C
+void scan_i2c(TwoWire &bus = Wire) {
+  Serial.println("Сканирование I2C...");
+  uint8_t found = 0;
+
+  for (uint8_t addr = 1; addr < 127; addr++) {
+    bus.beginTransmission(addr);
+    uint8_t error = bus.endTransmission();
+
+    if (error == 0) {
+      Serial.print("Найдено устройство по адресу: 0x");
+      if (addr < 16) Serial.print("0");
+      Serial.println(addr, HEX);
+      found++;
+    } else if (error == 4) {
+      Serial.print("Неизвестная ошибка по адресу: 0x");
+      if (addr < 16) Serial.print("0");
+      Serial.println(addr, HEX);
+    }
+  }
+
+  if (found == 0) {
+    Serial.println("I2C устройства не найдены.");
+  } else {
+    Serial.printf("Всего найдено устройств: %d\n", found);
+  }
+}
+
+using namespace ADS1115;
+ADS1115_ADC adc(I2CAddress::Gnd);
+
+// Using a custom Wire object
+TwoWire myWire(0);
+ADS1115_ADC adc1(I2CAddress::Gnd, myWire);
+
 
 void setup() {
   pinMode(LED_PIN, OUTPUT);
   Serial.begin(9600);
   reg.init();
   reg.time.set_provider(millis);
+
+  Wire.begin(); 
+  scan_i2c();
+
+    // Check if the ADC is connected
+  if (!adc.isConnected()) {
+    Serial.print("Ошибка подключения к АЦП..\n");
+  }
+  Status status = adc.init();
+
+  if (status != Status::Ok) {
+    // Print the error
+    Serial.printf("ADC init error: %u", status);
+
+    // Handle the error
+  }
+
 }
 
 void loop() {
