@@ -1,8 +1,6 @@
 #include <Arduino.h>
 #include "app.h"
 #include "portable/adc_port.h"
-
-#include "ADS1115.h"
 #include <Wire.h>
 
 #define LED_PIN 2
@@ -48,12 +46,12 @@ void scan_i2c(TwoWire &bus = Wire) {
   }
 }
 
-using namespace ADS1115;
-ADS1115_ADC adc(I2CAddress::Gnd);
+// using namespace ADS1115;
+// ADS1115_ADC adc(I2CAddress::Gnd);
 
-// Using a custom Wire object
-TwoWire myWire(0);
-ADS1115_ADC adc1(I2CAddress::Gnd, myWire);
+// // Using a custom Wire object
+// TwoWire myWire(0);
+// ADS1115_ADC adc1(I2CAddress::Gnd, myWire);
 
 
 void setup() {
@@ -65,18 +63,18 @@ void setup() {
   Wire.begin(); 
   scan_i2c();
 
-    // Check if the ADC is connected
-  if (!adc.isConnected()) {
-    Serial.print("Ошибка подключения к АЦП..\n");
-  }
-  Status status = adc.init();
+  //   // Check if the ADC is connected
+  // if (!adc.isConnected()) {
+  //   Serial.print("Ошибка подключения к АЦП..\n");
+  // }
+  // Status status = adc.init();
 
-  if (status != Status::Ok) {
-    // Print the error
-    Serial.printf("ADC init error: %u", status);
+  // if (status != Status::Ok) {
+  //   // Print the error
+  //   Serial.printf("ADC init error: %u", status);
 
-    // Handle the error
-  }
+  //   // Handle the error
+  // }
 
 }
 
