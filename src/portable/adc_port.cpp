@@ -21,29 +21,58 @@
 #include "ADS1115.h"    /* <- Портируемый АЦП */
 #include <Arduino.h>
 /* DEFINE ----------------------------------------------------------------------------*/
-#define SERIAL_DEBUG   1        /* Включает отладку слоя в последовательный порт */
+#define  ADC_PORT_DEBUB 1  /* Включает отладку слоя в последовательный порт */
 /* MACRO -----------------------------------------------------------------------------*/
 /* TYPEDEF ---------------------------------------------------------------------------*/
 /* PROTOTYPE FUNCTIONS ---------------------------------------------------------------*/
-
-// /** @brief  */
-// bool adc_port_init(void) 
-// {
-
-// }
-
-// /** @brief  */
-// bool adc_port_configure(void)
-// {
-
-// }
-
-// /** @brief  */
-// ADC_PORT_Status adc_port_start_poll(ADC_PORT_Channel ch)
-// {
-
-// }
-
 /* VARIABLE --------------------------------------------------------------------------*/
+namespace {
+    ADS1115::ADS1115_ADC adc(ADS1115::I2CAddress::Gnd);
+}
+
 /* PRIVATE FUNCTIONS -----------------------------------------------------------------*/
 /* PUBLIC FUNCTIONS ------------------------------------------------------------------*/
+ADC_PORT_Status ADCPort::port_init()
+{ 
+    /** @brief Инициализирует I2C и выбранный пользователем АЦП без задания параметров измерения. */
+    status = ADC_PORT_Status::ADC_PORT_ERROR;
+
+#if ADC_PORT_DEBUB
+    Serial.println("[ADC Port] Initializing I2C...");
+#endif
+    if (!Wire.begin()) {
+#if ADC_PORT_DEBUB
+        Serial.println("[ADC Port] I2C initialization failed.");
+#endif
+        return status;
+    }
+
+#if ADC_PORT_DEBUB
+    Serial.println("[ADC Port] I2C initialized.");
+    Serial.println("[ADC Port] Checking ADS1115 connection...");
+#endif
+    if (!adc.isConnected()) {
+#if ADC_PORT_DEBUB
+        Serial.println("[ADC Port] ADS1115 was not found on I2C.");
+#endif
+        return status;
+    }
+
+#if ADC_PORT_DEBUB
+    Serial.println("[ADC Port] Initializing ADS1115...");
+#endif
+    const ADS1115::Status adc_status = adc.init();
+    if (adc_status != ADS1115::Status::Ok) {
+#if ADC_PORT_DEBUB
+        Serial.printf("[ADC Port] ADS1115 initialization failed, status: %u\n",
+                      static_cast<unsigned int>(adc_status));
+#endif
+        return status;
+    }
+
+    status = ADC_PORT_Status::ADC_PORT_OK;
+#if ADC_PORT_DEBUB
+    Serial.println("[ADC Port] ADS1115 initialized successfully.");
+#endif
+    return status;
+}

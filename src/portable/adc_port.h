@@ -1,40 +1,44 @@
 /**
  * @file        adc_port.h
- * @brief       Интерфейс драйвера АЦП
+ * @brief       Универсальный интерфейс порта АЦП
  *
- * @details     Предоставляет API для работы с различными АЦП.
- *              
- * @author      Benca Roman
- * @date        22 нояб. 2026 г.
+ * @details     Объявляет общий API для работы с четырьмя каналами АЦП.
+ *              Настройка конкретного АЦП выполняется внутри реализации функций.
+ *              особенность в том что функции не имеет реализации, это определяет пользователей и его используемые АЦП.
  */
+#pragma  once
+#include <stdint.h>
 
-/* INCLUDE ---------------------------------------------------------------------------*/
-#include <stdbool.h>
-/* DEFINE ----------------------------------------------------------------------------*/
-/* MACRO -----------------------------------------------------------------------------*/
-/* TYPEDEF ---------------------------------------------------------------------------*/
-/* PROTOTYPE FUNCTIONS ---------------------------------------------------------------*/
-/* VARIABLE --------------------------------------------------------------------------*/
-/* PRIVATE FUNCTIONS -----------------------------------------------------------------*/
+#define  ADC_PORT_CHANNEL_COUNT  4
+using    ADC_PORT_Value          = uint16_t;
 
-/** @brief Коды ошибок слоя */
-enum class ADC_PORT_Status {
-    ADC_PORT_ERROR,  /* Ошибка */ 
-    ADC_PORT_OK,     /* Инструмент в рабочем режиме */ 
-    ADC_PORT_BUSY    /* Преобразование занято */
+enum class ADC_PORT_Status : uint8_t {
+    ADC_PORT_ERROR,
+    ADC_PORT_OK,
+    ADC_PORT_BUSY
 };
 
-/** @brief Коды ошибок слоя */
-enum class ADC_PORT_Channel {
-    ADC_PORT_CHANNEL_1,  
-    ADC_PORT_CHANNEL_2,  
+enum class ADC_PORT_Channel : uint8_t {
+    ADC_PORT_CHANNEL_1,
+    ADC_PORT_CHANNEL_2,
     ADC_PORT_CHANNEL_3,
-    ADC_PORT_CHANNEL_4,
+    ADC_PORT_CHANNEL_4
 };
 
-ADC_PORT_Status adc_port_init(void);
-ADC_PORT_Status adc_port_configure(void);
-ADC_PORT_Status adc_port_start_poll(ADC_PORT_Channel ch);
-ADC_PORT_Status adc_port_get_busy(ADC_PORT_Channel ch);
-
-/* PUBLIC FUNCTIONS ------------------------------------------------------------------*/
+/** @brief Абстрактный класс АЦП */
+class ADCPort {
+    public:
+        /** @brief Инициализирует i2c / spi / и конкретный АЦП. */
+        ADC_PORT_Status port_init();
+        /** @brief Настраивает конкретный АЦП */
+        ADC_PORT_Status adc_port_configure();
+        /** @brief Запускает опрос каналов, заданных внутри реализации. */
+        ADC_PORT_Status adc_port_start_poll();
+        /** @brief Возвращает статус опроса. */
+        ADC_PORT_Status adc_port_get_busy();
+        /** @brief Возвращает данные всех каналов и статус чтения. */
+        ADC_PORT_Value adc_port_read_values();
+    private: 
+        ADC_PORT_Status status;
+        ADC_PORT_Value channel[ADC_PORT_CHANNEL_COUNT];
+};

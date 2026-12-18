@@ -7,6 +7,7 @@
 #define ADS_ADDR 0x48
 
 Registrator reg;
+ADCPort adc;
 const float current = 3.0f;    
 
 // Минимальный неблокирующий блинк на millis()
@@ -60,9 +61,6 @@ void setup() {
   reg.init();
   reg.time.set_provider(millis);
 
-  Wire.begin(); 
-  scan_i2c();
-
   //   // Check if the ADC is connected
   // if (!adc.isConnected()) {
   //   Serial.print("Ошибка подключения к АЦП..\n");
@@ -75,7 +73,7 @@ void setup() {
 
   //   // Handle the error
   // }
-
+  adc.port_init();
 }
 
 void loop() {
