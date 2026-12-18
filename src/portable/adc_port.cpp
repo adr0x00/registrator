@@ -76,3 +76,56 @@ ADC_PORT_Status ADCPort::port_init()
 #endif
     return status;
 }
+
+
+ADC_PORT_Status ADCPort::port_configure() 
+{
+    /** @brief Применяет выбранные пользователем параметры АЦП и проверяет результат записи. */
+    status = ADC_PORT_Status::ADC_PORT_ERROR;
+
+#if ADC_PORT_DEBUB
+    Serial.println("[ADC Port] Configuring ADS1115...");
+#endif
+    if (!adc.isConnected()) {
+#if ADC_PORT_DEBUB
+        Serial.println("[ADC Port] Configuration failed: ADS1115 is not connected.");
+#endif
+        return status;
+    }
+
+    constexpr ADS1115::Mux adc_mux = ADS1115::Mux::P0_GND;
+    constexpr ADS1115::Pga adc_pga = ADS1115::Pga::FSR_4_096V;
+    constexpr ADS1115::AdcMode adc_mode = ADS1115::AdcMode::SingleShot;
+    constexpr ADS1115::DataRate adc_data_rate = ADS1115::DataRate::SPS_860;
+    constexpr ADS1115::CompMode comparator_mode = ADS1115::CompMode::Traditional;
+    constexpr ADS1115::CompPolarity comparator_polarity = ADS1115::CompPolarity::ActiveLow;
+    constexpr ADS1115::CompLatching comparator_latching = ADS1115::CompLatching::NonLatching;
+    constexpr ADS1115::CompQueue comparator_queue = ADS1115::CompQueue::Disable;
+
+    adc.setMux(adc_mux);
+    adc.setPga(adc_pga);
+    adc.setAdcMode(adc_mode);
+    adc.setDataRate(adc_data_rate);
+    adc.setComparatorMode(comparator_mode);
+    adc.setComparatorPolarity(comparator_polarity);
+    adc.setComparatorLatching(comparator_latching);
+    adc.setComparatorQueue(comparator_queue);
+
+    const ADS1115::Status config_status = adc.uploadConfig();
+    if (config_status != ADS1115::Status::Ok) {
+#if ADC_PORT_DEBUB
+        Serial.printf("[ADC Port] Configuration failed, status: %u\n",
+                      static_cast<unsigned int>(config_status));
+#endif
+        return status;
+    }
+
+    status = ADC_PORT_Status::ADC_PORT_OK;
+#if ADC_PORT_DEBUB
+    Serial.println("[ADC Port] ADS1115 configuration applied:");
+    Serial.println("[ADC Port] MUX=P0_GND, PGA=FSR_4_096V");
+    Serial.println("[ADC Port] Mode=SingleShot, data rate=SPS_860");
+    Serial.println("[ADC Port] Comparator=Traditional, ActiveLow, NonLatching, disabled");
+#endif
+    return status;
+}

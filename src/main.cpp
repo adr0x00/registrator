@@ -74,12 +74,13 @@ void setup() {
   //   // Handle the error
   // }
   adc.port_init();
+  adc.port_configure();
 }
 
 void loop() {
   reg.analog.inface_update_currents({current, current, current});
   reg.analog.inface_update_power_voltage(3.0f);
-  reg.loop();
+  // reg.loop();
 
   blink_heartbeat(500); // моргает раз в 500 мс без задержек
 }

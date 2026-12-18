@@ -31,7 +31,7 @@ class ADCPort {
         /** @brief Инициализирует i2c / spi / и конкретный АЦП. */
         ADC_PORT_Status port_init();
         /** @brief Настраивает конкретный АЦП */
-        ADC_PORT_Status adc_port_configure();
+        ADC_PORT_Status port_configure();
         /** @brief Запускает опрос каналов, заданных внутри реализации. */
         ADC_PORT_Status adc_port_start_poll();
         /** @brief Возвращает статус опроса. */
