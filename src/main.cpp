@@ -75,12 +75,21 @@ void setup() {
   // }
   adc.port_init();
   adc.port_configure();
+
 }
 
 void loop() {
   reg.analog.inface_update_currents({current, current, current});
   reg.analog.inface_update_power_voltage(3.0f);
   // reg.loop();
+
+  static uint32_t last_adc_ms = 0;
+    uint32_t now = millis();
+    if (now - last_adc_ms >= 1000) {
+        last_adc_ms = now;
+
+        adc.port_start(ADC_PORT_Channel::ADC_PORT_CHANNEL_1);
+    }
 
   blink_heartbeat(500); // моргает раз в 500 мс без задержек
 }

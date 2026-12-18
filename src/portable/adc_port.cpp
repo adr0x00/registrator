@@ -129,3 +129,76 @@ ADC_PORT_Status ADCPort::port_configure()
 #endif
     return status;
 }
+
+/** @brief Запускает одиночное преобразование на выбранном канале АЦП. */
+ADC_PORT_Status ADCPort::port_start(ADC_PORT_Channel channel)
+{
+    status = ADC_PORT_Status::ADC_PORT_ERROR;
+
+    const uint8_t channel_index = static_cast<uint8_t>(channel);
+    if (channel_index >= ADC_PORT_CHANNEL_COUNT) {
+#if ADC_PORT_DEBUB
+        Serial.println("[ADC Port] Conversion start failed: invalid channel.");
+#endif
+        return status;
+    }
+
+    if (!adc.isConnected()) {
+#if ADC_PORT_DEBUB
+        Serial.println("[ADC Port] Conversion start failed: ADS1115 is not connected.");
+#endif
+        return status;
+    }
+
+    ADS1115::AdcMode adc_mode;
+    const ADS1115::Status mode_status = adc.getAdcMode(adc_mode);
+    if (mode_status != ADS1115::Status::Ok) {
+#if ADC_PORT_DEBUB
+        Serial.printf("[ADC Port] Failed to read ADC mode, status: %u\n",
+                      static_cast<unsigned int>(mode_status));
+#endif
+        return status;
+    }
+
+    if (adc_mode != ADS1115::AdcMode::SingleShot) {
+#if ADC_PORT_DEBUB
+        Serial.println("[ADC Port] Conversion start failed: ADC is not in single-shot mode.");
+#endif
+        return status;
+    }
+
+    bool conversion_in_progress;
+    const ADS1115::Status ready_status = adc.isConversionReady(conversion_in_progress);
+    if (ready_status != ADS1115::Status::Ok) {
+#if ADC_PORT_DEBUB
+        Serial.printf("[ADC Port] Failed to check conversion status, status: %u\n",
+                      static_cast<unsigned int>(ready_status));
+#endif
+        return status;
+    }
+
+    // In this library version, true means the ADS1115 OS bit is 0: a conversion is in progress.
+    if (conversion_in_progress) {
+        status = ADC_PORT_Status::ADC_PORT_BUSY;
+#if ADC_PORT_DEBUB
+        Serial.println("[ADC Port] Conversion start rejected: ADC is busy.");
+#endif
+        return status;
+    }
+
+    const ADS1115::Status start_status = adc.startSingleShotConversion(channel_index);
+    if (start_status != ADS1115::Status::Ok) {
+#if ADC_PORT_DEBUB
+        Serial.printf("[ADC Port] Conversion start failed, status: %u\n",
+                      static_cast<unsigned int>(start_status));
+#endif
+        return status;
+    }
+
+    status = ADC_PORT_Status::ADC_PORT_BUSY;
+#if ADC_PORT_DEBUB
+    Serial.printf("[ADC Port] Single-shot conversion started on AIN%u.\n",
+                  static_cast<unsigned int>(channel_index));
+#endif
+    return ADC_PORT_Status::ADC_PORT_OK;
+}

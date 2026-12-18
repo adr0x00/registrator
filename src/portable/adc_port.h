@@ -22,7 +22,8 @@ enum class ADC_PORT_Channel : uint8_t {
     ADC_PORT_CHANNEL_1,
     ADC_PORT_CHANNEL_2,
     ADC_PORT_CHANNEL_3,
-    ADC_PORT_CHANNEL_4
+    ADC_PORT_CHANNEL_4,
+    ADC_PORT_ALL_CHANNEL
 };
 
 /** @brief Абстрактный класс АЦП */
@@ -30,12 +31,16 @@ class ADCPort {
     public:
         /** @brief Инициализирует i2c / spi / и конкретный АЦП. */
         ADC_PORT_Status port_init();
+        
         /** @brief Настраивает конкретный АЦП */
         ADC_PORT_Status port_configure();
-        /** @brief Запускает опрос каналов, заданных внутри реализации. */
-        ADC_PORT_Status adc_port_start_poll();
+        
+        /** @brief Запускает опрос всех каналов АЦП */
+        ADC_PORT_Status port_start(ADC_PORT_Channel channel);
+
         /** @brief Возвращает статус опроса. */
         ADC_PORT_Status adc_port_get_busy();
+
         /** @brief Возвращает данные всех каналов и статус чтения. */
         ADC_PORT_Value adc_port_read_values();
     private: 
