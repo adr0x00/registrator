@@ -42,7 +42,8 @@ class ADCPort {
         ADC_PORT_Status adc_port_get_busy();
 
         /** @brief Возвращает данные всех каналов и статус чтения. */
-        ADC_PORT_Value adc_port_read_values();
+        ADC_PORT_Value port_read_values(ADC_PORT_Channel channel);
+
     private: 
         ADC_PORT_Status status;
         ADC_PORT_Value channel[ADC_PORT_CHANNEL_COUNT];

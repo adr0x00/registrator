@@ -85,10 +85,13 @@ void loop() {
 
   static uint32_t last_adc_ms = 0;
     uint32_t now = millis();
-    if (now - last_adc_ms >= 1000) {
+    if (now - last_adc_ms >= 5) {
         last_adc_ms = now;
 
-        adc.port_start(ADC_PORT_Channel::ADC_PORT_CHANNEL_1);
+        adc.port_start(ADC_PORT_Channel::ADC_PORT_CHANNEL_4);
+        uint16_t val = adc.port_read_values(ADC_PORT_Channel::ADC_PORT_CHANNEL_4);
+        // Serial.print("[ADC PORT] CH1 VALUE: "); Serial.print(val);
+        // Serial.println(" ");
     }
 
   blink_heartbeat(500); // моргает раз в 500 мс без задержек

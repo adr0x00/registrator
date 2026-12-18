@@ -202,3 +202,114 @@ ADC_PORT_Status ADCPort::port_start(ADC_PORT_Channel channel)
 #endif
     return ADC_PORT_Status::ADC_PORT_OK;
 }
+
+ADC_PORT_Value ADCPort::port_read_values(ADC_PORT_Channel channel)
+{ 
+    /** @brief Читает результат готового преобразования указанного канала. */
+    // Для однополярного входа ADS1115 отрицательное значение недопустимо; UINT16_MAX — маркер ошибки.
+    constexpr ADC_PORT_Value invalid_value = UINT16_MAX;
+    static_assert(sizeof(ADC_PORT_Value) == sizeof(int16_t),
+                  "ADC_PORT_Value must match ADS1115 conversion width");
+
+    if (status != ADC_PORT_Status::ADC_PORT_BUSY) {
+        status = ADC_PORT_Status::ADC_PORT_ERROR;
+#if ADC_PORT_DEBUB
+        Serial.println("[ADC Port] Read failed: no conversion is awaiting a result.");
+#endif
+        return invalid_value;
+    }
+
+    const uint8_t channel_index = static_cast<uint8_t>(channel);
+    if (channel_index >= ADC_PORT_CHANNEL_COUNT) {
+#if ADC_PORT_DEBUB
+        Serial.println("[ADC Port] Read failed: invalid channel.");
+#endif
+        return invalid_value;
+    }
+
+    if (!adc.isConnected()) {
+#if ADC_PORT_DEBUB
+        Serial.println("[ADC Port] Read failed: ADS1115 is not connected.");
+#endif
+        return invalid_value;
+    }
+
+    ADS1115::Mux expected_mux;
+    switch (channel) {
+    case ADC_PORT_Channel::ADC_PORT_CHANNEL_1:
+        expected_mux = ADS1115::Mux::P0_GND;
+        break;
+    case ADC_PORT_Channel::ADC_PORT_CHANNEL_2:
+        expected_mux = ADS1115::Mux::P1_GND;
+        break;
+    case ADC_PORT_Channel::ADC_PORT_CHANNEL_3:
+        expected_mux = ADS1115::Mux::P2_GND;
+        break;
+    case ADC_PORT_Channel::ADC_PORT_CHANNEL_4:
+        expected_mux = ADS1115::Mux::P3_GND;
+        break;
+    default:
+        return invalid_value;
+    }
+
+    ADS1115::Mux active_mux;
+    const ADS1115::Status mux_status = adc.getMux(active_mux);
+    if (mux_status != ADS1115::Status::Ok) {
+#if ADC_PORT_DEBUB
+        Serial.printf("[ADC Port] Failed to read active channel, status: %u\n",
+                      static_cast<unsigned int>(mux_status));
+#endif
+        return invalid_value;
+    }
+
+    if (active_mux != expected_mux) {
+#if ADC_PORT_DEBUB
+        Serial.println("[ADC Port] Read failed: requested channel is not selected.");
+#endif
+        return invalid_value;
+    }
+
+    bool conversion_in_progress;
+    const ADS1115::Status ready_status = adc.isConversionReady(conversion_in_progress);
+    if (ready_status != ADS1115::Status::Ok) {
+#if ADC_PORT_DEBUB
+        Serial.printf("[ADC Port] Failed to check conversion status, status: %u\n",
+                      static_cast<unsigned int>(ready_status));
+#endif
+        return invalid_value;
+    }
+
+    // В текущей версии библиотеки true означает OS=0, то есть преобразование ещё выполняется.
+    if (conversion_in_progress) {
+        status = ADC_PORT_Status::ADC_PORT_BUSY;
+#if ADC_PORT_DEBUB
+        Serial.println("[ADC Port] Read deferred: conversion is still in progress.");
+#endif
+        return invalid_value;
+    }
+
+    int16_t raw_value;
+    const ADS1115::Status read_status = adc.readConversion(raw_value);
+    if (read_status != ADS1115::Status::Ok) {
+#if ADC_PORT_DEBUB
+        Serial.printf("[ADC Port] Conversion read failed, status: %u\n",
+                      static_cast<unsigned int>(read_status));
+#endif
+        return invalid_value;
+    }
+
+    if (raw_value < 0) {
+#if ADC_PORT_DEBUB
+        Serial.println("[ADC Port] Read failed: negative sample cannot fit ADC_PORT_Value.");
+#endif
+        return invalid_value;
+    }
+
+    status = ADC_PORT_Status::ADC_PORT_OK;
+#if ADC_PORT_DEBUB
+    Serial.printf("[ADC Port] AIN%u raw value: %d\n",
+                  static_cast<unsigned int>(channel_index),
+                  static_cast<int>(raw_value));
+#endif
+    return static_cast<ADC_PORT_Value>(raw_value);
+}
