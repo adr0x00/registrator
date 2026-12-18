@@ -38,13 +38,8 @@ class ADCPort {
         /** @brief Запускает опрос всех каналов АЦП */
         ADC_PORT_Status port_start(ADC_PORT_Channel channel);
 
-        /** @brief Возвращает статус опроса. */
-        ADC_PORT_Status adc_port_get_busy();
-
         /** @brief Возвращает данные всех каналов и статус чтения. */
         ADC_PORT_Value port_read_values(ADC_PORT_Channel channel);
 
     private: 
-        ADC_PORT_Status status;
-        ADC_PORT_Value channel[ADC_PORT_CHANNEL_COUNT];
 };
