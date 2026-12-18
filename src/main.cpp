@@ -4,7 +4,7 @@
 #include <Wire.h>
 
 #define LED_PIN 2
-#define ADS_ADDR 0x48
+#define  ALRD_IT_PIN 4   // D4 
 
 Registrator reg;
 ADCPort adc;
@@ -20,7 +20,8 @@ void blink_heartbeat(uint32_t interval_ms = 500) {
   }
 }
 // Функция сканирования шины I2C
-void scan_i2c(TwoWire &bus = Wire) {
+void scan_i2c(TwoWire &bus = Wire) 
+{
   Serial.println("Сканирование I2C...");
   uint8_t found = 0;
 
@@ -47,45 +48,39 @@ void scan_i2c(TwoWire &bus = Wire) {
   }
 }
 
-// using namespace ADS1115;
-// ADS1115_ADC adc(I2CAddress::Gnd);
 
-// // Using a custom Wire object
-// TwoWire myWire(0);
-// ADS1115_ADC adc1(I2CAddress::Gnd, myWire);
-
-
-void setup() {
-  pinMode(LED_PIN, OUTPUT);
-  Serial.begin(9600);
-  reg.init();
-  reg.time.set_provider(millis);
-
-  //   // Check if the ADC is connected
-  // if (!adc.isConnected()) {
-  //   Serial.print("Ошибка подключения к АЦП..\n");
-  // }
-  // Status status = adc.init();
-
-  // if (status != Status::Ok) {
-  //   // Print the error
-  //   Serial.printf("ADC init error: %u", status);
-
-  //   // Handle the error
-  // }
-  adc.port_init();
-  adc.port_configure();
+void IRAM_ATTR conversionReady() 
+{
+  // Conversion ready
 
 }
 
+
+void setup() {
+  
+  Serial.begin(9600);
+
+  pinMode(LED_PIN, OUTPUT);
+
+  reg.init();
+  reg.time.set_provider(millis);
+
+  adc.port_init();
+  adc.port_configure();
+
+  pinMode(ALRD_IT_PIN, INPUT_PULLUP);
+  attachInterrupt(ALRD_IT_PIN, conversionReady, FALLING);
+}
+
 void loop() {
+  
   reg.analog.inface_update_currents({current, current, current});
   reg.analog.inface_update_power_voltage(3.0f);
   // reg.loop();
 
   static uint32_t last_adc_ms = 0;
     uint32_t now = millis();
-    if (now - last_adc_ms >= 5) {
+    if (now - last_adc_ms >= 10) {
         last_adc_ms = now;
 
         adc.port_start(ADC_PORT_Channel::ADC_PORT_CHANNEL_4);

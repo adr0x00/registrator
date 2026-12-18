@@ -100,7 +100,7 @@ ADC_PORT_Status ADCPort::port_configure()
     constexpr ADS1115::CompMode comparator_mode = ADS1115::CompMode::Traditional;
     constexpr ADS1115::CompPolarity comparator_polarity = ADS1115::CompPolarity::ActiveLow;
     constexpr ADS1115::CompLatching comparator_latching = ADS1115::CompLatching::NonLatching;
-    constexpr ADS1115::CompQueue comparator_queue = ADS1115::CompQueue::Disable;
+    constexpr ADS1115::CompQueue comparator_queue = ADS1115::CompQueue::AssertAfter1;
 
     adc.setMux(adc_mux);
     adc.setPga(adc_pga);
@@ -110,6 +110,7 @@ ADC_PORT_Status ADCPort::port_configure()
     adc.setComparatorPolarity(comparator_polarity);
     adc.setComparatorLatching(comparator_latching);
     adc.setComparatorQueue(comparator_queue);
+    adc.enableConversionReadyPin();
 
     const ADS1115::Status config_status = adc.uploadConfig();
     if (config_status != ADS1115::Status::Ok) {
