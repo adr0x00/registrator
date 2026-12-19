@@ -28,6 +28,11 @@ enum class ADC_PORT_Channel : uint8_t {
     ADC_PORT_ALL_CHANNEL
 };
 
+struct adc_group_t {
+    ADC_PORT_Status status;
+    float ch[ADC_PORT_CHANNEL_COUNT];
+};
+
 /** @brief Абстрактный класс АЦП */
 class ADCPort {
     public:
@@ -42,8 +47,16 @@ class ADCPort {
 
         /** @brief Возвращает данные всех каналов и статус чтения. */
         ADC_PORT_Value port_read_values(ADC_PORT_Channel channel);
+        
+        /** @brief Возвращает напряжение считанное с канала */
+        float port_read_voltage(ADC_PORT_Channel channel);
 
+        /** @brief Чтение сразу всех каналов */
+        adc_group_t port_read_all_voltage(void);
+        
+        /** @brief Запускает опрос всех каналов АЦП */
+        ADC_PORT_Status port_all_start(void);
+        
     private: 
         ADC_PORT_Status status;
-    
 };
