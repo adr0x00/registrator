@@ -32,16 +32,14 @@ void CurrentSensor::task()
     switch (CurrentSensor::state) { 
         
         case cs_state_t::SAMPLING: {
-            /* Сделать логику отсчетов периода 
-               запуск преобразлвания, запуск таймера периодов, укладка данных и провдедение отсчеторв */
-               
-                if (!start_conv) { 
+                if (!start_conv) {
                     start_conv = true;
-                    ADC_PORT_Status status = adc.port_start(ADC_PORT_Channel::ADC_PORT_CHANNEL_4);    
+                    ADC_PORT_Status status = adc.port_start(scan_channel_);
 
                     #if CS_DEBUG
                         if (status == ADC_PORT_Status::ADC_PORT_OK) {
-                            Serial.println("[CS] ADC conversion started on channel 4.");
+                            Serial.printf("[CS] ADC conversion started on channel %u.\n",
+                                          static_cast<unsigned int>(scan_channel_) + 1U);
                         } else if (status == ADC_PORT_Status::ADC_PORT_BUSY) {
                             Serial.println("[CS] ADC is busy; waiting for conversion result.");
                         } else {
@@ -52,14 +50,36 @@ void CurrentSensor::task()
 
                 } else { 
                     
-                    if (data_ready) { 
+                    if (data_ready) {
                         data_ready = false;
                         start_conv = false;
 
-                        float u = adc.port_read_voltage(ADC_PORT_Channel::ADC_PORT_CHANNEL_4);
-            
-                        sum += u;
-                        n_cnt++;
+                        const float voltage = adc.port_read_voltage(scan_channel_);
+
+                        switch (scan_channel_) {
+                            case ADC_PORT_Channel::ADC_PORT_CHANNEL_1:
+                                measurement_.channel_1_voltage = voltage;
+                                scan_channel_ = ADC_PORT_Channel::ADC_PORT_CHANNEL_2;
+                                break;
+                            case ADC_PORT_Channel::ADC_PORT_CHANNEL_2:
+                                measurement_.channel_2_voltage = voltage;
+                                scan_channel_ = ADC_PORT_Channel::ADC_PORT_CHANNEL_3;
+                                break;
+                            case ADC_PORT_Channel::ADC_PORT_CHANNEL_3:
+                                measurement_.channel_3_voltage = voltage;
+                                scan_channel_ = ADC_PORT_Channel::ADC_PORT_CHANNEL_4;
+                                break;
+                            case ADC_PORT_Channel::ADC_PORT_CHANNEL_4:
+                                measurement_.channel_4_voltage = voltage;
+                                scan_channel_ = ADC_PORT_Channel::ADC_PORT_CHANNEL_1;
+                                measurement_.valid = true;
+                                sum += voltage;
+                                n_cnt++;
+                                break;
+                            default:
+                                scan_channel_ = ADC_PORT_Channel::ADC_PORT_CHANNEL_1;
+                                break;
+                        }
 
                         #if CS_DEBUG
                             Serial.println("[CS] ADC conversion result is ready.");
@@ -67,7 +87,7 @@ void CurrentSensor::task()
                     }
                 }
 
-                if (n_cnt >= N_CNT) { 
+                if (n_cnt >= N_CNT) {
 
                 #if CS_DEBUG
                     const double average = static_cast<double>(sum) / n_cnt;

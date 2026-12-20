@@ -10,6 +10,7 @@
 #pragma  once
 #include <stdint.h>
 #include <Arduino.h>
+#include "portable/adc_port.h"
 #define N_CNT 17 
 /* INCLUDE ---------------------------------------------------------------------------*/
 /* DEFINE ----------------------------------------------------------------------------*/
@@ -31,6 +32,17 @@ struct cs_settings_t {
 
 };
 
+/**
+ * @brief Последний полный снимок напряжений всех каналов АЦП.
+ */
+struct CurrentMeasurement {
+    float channel_1_voltage = 0.0f;
+    float channel_2_voltage = 0.0f;
+    float channel_3_voltage = 0.0f;
+    float channel_4_voltage = 0.0f;
+    bool valid = false;
+};
+
 class CurrentSensor {
     
     public:
@@ -42,9 +54,15 @@ class CurrentSensor {
         uint8_t n_cnt = 0;              /* Число отсчетов */
         float sum = 0;                  /* Сумма всех отсчетов */
 
-        void task();        /* Основной FSM, логика опроса */
+        /** @brief Выполняет один шаг последовательного опроса ADC. */
+        void task();
+
+        /** @brief Возвращает последний полный снимок напряжений ADC. */
+        const CurrentMeasurement& measurement() const { return measurement_; }
 
     private: 
         cs_state_t state = cs_state_t::SAMPLING;
+        ADC_PORT_Channel scan_channel_ = ADC_PORT_Channel::ADC_PORT_CHANNEL_1;
+        CurrentMeasurement measurement_{};
         
 };

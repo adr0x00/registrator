@@ -1,0 +1,305 @@
+/**
+ * @file        ble.cpp
+ * @brief       Реализация класса BLE регистратора
+ * @details     Реализует NimBLE, GATT-сервис, характеристики и advertising.
+ * @author      Benca Roman
+ * @date        20 дек. 2026 г.
+ */
+
+#include "ble.h"
+#include "config.h"
+
+#define LED_PIN 2
+#define DEVICE_NAME "REGISTRATOR"
+#define BLE_SERVICE_UUID "395f1c6e-4019-4554-892a-3c3aff338e1c"
+#define BLE_MILLIS_CHARACTERISTIC_UUID "c9fd2927-0039-4d2f-a724-f568cd83c4fa"
+#define BLE_SUPPLY_VOLTAGE_CHARACTERISTIC_UUID "8f9b0010-4019-4554-892a-3c3aff338e1c"
+#define BLE_ADC_CHANNEL_1_CHARACTERISTIC_UUID "8f9b0011-4019-4554-892a-3c3aff338e1c"
+#define BLE_ADC_CHANNEL_2_CHARACTERISTIC_UUID "8f9b0012-4019-4554-892a-3c3aff338e1c"
+#define BLE_ADC_CHANNEL_3_CHARACTERISTIC_UUID "8f9b0013-4019-4554-892a-3c3aff338e1c"
+#define BLE_ADC_CHANNEL_4_CHARACTERISTIC_UUID "8f9b0014-4019-4554-892a-3c3aff338e1c"
+#define BLE_DEVICE_ID_CHARACTERISTIC_UUID "8f9b0001-4019-4554-892a-3c3aff338e1c"
+#define BLE_SOFTWARE_VERSION_CHARACTERISTIC_UUID "8f9b0002-4019-4554-892a-3c3aff338e1c"
+#define BLE_BOARD_VERSION_CHARACTERISTIC_UUID "8f9b0003-4019-4554-892a-3c3aff338e1c"
+#define BLE_SERIAL_NUMBER_CHARACTERISTIC_UUID "8f9b0004-4019-4554-892a-3c3aff338e1c"
+#define BLE_PROTOCOL_VERSION_CHARACTERISTIC_UUID "8f9b0005-4019-4554-892a-3c3aff338e1c"
+
+class BLE::ServerCallbacks final : public NimBLEServerCallbacks {
+public:
+    void onConnect(NimBLEServer*, NimBLEConnInfo& info) override {
+        digitalWrite(LED_PIN, HIGH);
+
+        #if BLE_SERIAL
+            Serial.printf("[BLE] Connected: %s\n", info.getAddress().toString().c_str());
+        #endif
+    }
+
+    void onDisconnect(NimBLEServer*, NimBLEConnInfo&, int reason) override {
+        digitalWrite(LED_PIN, LOW);
+
+        #if BLE_SERIAL
+            Serial.printf("[BLE] Disconnected, reason=0x%02X (%d)\n", reason, reason);
+            Serial.println("[BLE] Advertising will restart automatically.");
+        #endif
+    }
+};
+
+/** @brief Инициализирует BLE-стек и создает GATT-сервер. */
+void BLE::init() {
+    #if BLE_SERIAL
+        Serial.println("[BLE] Initializing...");
+    #endif
+
+    NimBLEDevice::init(DEVICE_NAME);
+    ble_server_ = NimBLEDevice::createServer();
+    ble_server_->setCallbacks(new ServerCallbacks());
+    ble_server_->advertiseOnDisconnect(true);
+
+    #if BLE_SERIAL
+        Serial.println("[BLE] Initialized.");
+    #endif
+}
+
+/** @brief Создает основной GATT-сервис регистратора. */
+void BLE::create_service() {
+    if (ble_server_ == nullptr) {
+        #if BLE_SERIAL
+            Serial.println("[BLE] Service creation failed: server is not initialized.");
+        #endif
+        return;
+    }
+
+    ble_service_ = ble_server_->createService(BLE_SERVICE_UUID);
+
+    #if BLE_SERIAL
+        Serial.println(ble_service_ != nullptr
+            ? "[BLE] GATT service created."
+            : "[BLE] Service creation failed.");
+    #endif
+}
+
+NimBLECharacteristic* BLE::create_read_characteristic(
+    const char* uuid,
+    const char* value,
+    const char* description)
+{
+    if (ble_service_ == nullptr || uuid == nullptr || value == nullptr || description == nullptr) {
+        return nullptr;
+    }
+
+    NimBLECharacteristic* characteristic = ble_service_->createCharacteristic(
+        uuid, NIMBLE_PROPERTY::READ);
+    characteristic->setValue(value);
+
+    NimBLEDescriptor* descriptor = characteristic->createDescriptor(
+        "2901", NIMBLE_PROPERTY::READ, 64);
+    descriptor->setValue(description);
+
+    return characteristic;
+}
+
+NimBLECharacteristic* BLE::create_millis_characteristic() {
+    if (ble_service_ == nullptr) {
+        return nullptr;
+    }
+
+    NimBLECharacteristic* characteristic = ble_service_->createCharacteristic(
+        BLE_MILLIS_CHARACTERISTIC_UUID,
+        NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
+    characteristic->setValue(static_cast<uint32_t>(0));
+
+    NimBLEDescriptor* descriptor = characteristic->createDescriptor(
+        "2901", NIMBLE_PROPERTY::READ, 64);
+    descriptor->setValue("Device uptime in milliseconds");
+
+    return characteristic;
+}
+
+NimBLECharacteristic* BLE::create_supply_voltage_characteristic()
+{
+    if (ble_service_ == nullptr) {
+        return nullptr;
+    }
+
+    NimBLECharacteristic* characteristic = ble_service_->createCharacteristic(
+        BLE_SUPPLY_VOLTAGE_CHARACTERISTIC_UUID,
+        NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
+    characteristic->setValue(0.0f);
+
+    NimBLEDescriptor* descriptor = characteristic->createDescriptor(
+        "2901", NIMBLE_PROPERTY::READ, 64);
+    descriptor->setValue("Supply voltage in volts");
+
+    return characteristic;
+}
+
+NimBLECharacteristic* BLE::create_adc_channel_characteristic(
+    const char* uuid,
+    const char* description)
+{
+    if (ble_service_ == nullptr || uuid == nullptr || description == nullptr) {
+        return nullptr;
+    }
+
+    NimBLECharacteristic* characteristic = ble_service_->createCharacteristic(
+        uuid, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
+    characteristic->setValue(0.0f);
+
+    NimBLEDescriptor* descriptor = characteristic->createDescriptor(
+        "2901", NIMBLE_PROPERTY::READ, 64);
+    descriptor->setValue(description);
+
+    return characteristic;
+}
+
+NimBLECharacteristic* BLE::create_device_id_characteristic() {
+    return create_read_characteristic(
+        BLE_DEVICE_ID_CHARACTERISTIC_UUID, DEVICE_IDENTIFIER, "Device identifier");
+}
+
+NimBLECharacteristic* BLE::create_software_version_characteristic() {
+    return create_read_characteristic(
+        BLE_SOFTWARE_VERSION_CHARACTERISTIC_UUID, DEVICE_SOFTWARE_VERSION, "Software version");
+}
+
+NimBLECharacteristic* BLE::create_board_version_characteristic() {
+    return create_read_characteristic(
+        BLE_BOARD_VERSION_CHARACTERISTIC_UUID, DEVICE_BOARD_VERSION, "Board version");
+}
+
+NimBLECharacteristic* BLE::create_serial_number_characteristic() {
+    return create_read_characteristic(
+        BLE_SERIAL_NUMBER_CHARACTERISTIC_UUID, DEVICE_SERIAL_NUMBER, "Device serial number");
+}
+
+NimBLECharacteristic* BLE::create_protocol_version_characteristic() {
+    return create_read_characteristic(
+        BLE_PROTOCOL_VERSION_CHARACTERISTIC_UUID,
+        DEVICE_PROTOCOL_VERSION,
+        "Application protocol version");
+}
+
+/** @brief Создает тестовую характеристику времени и Device Information. */
+void BLE::create_characteristics() {
+    if (ble_service_ == nullptr) {
+        #if BLE_SERIAL
+            Serial.println("[BLE] Characteristic creation failed: service is not initialized.");
+        #endif
+        return;
+    }
+
+    millis_characteristic_ = create_millis_characteristic();
+    supply_voltage_characteristic_ = create_supply_voltage_characteristic();
+    adc_channel_1_characteristic_ = create_adc_channel_characteristic(
+        BLE_ADC_CHANNEL_1_CHARACTERISTIC_UUID, "ADC channel 1 voltage");
+    adc_channel_2_characteristic_ = create_adc_channel_characteristic(
+        BLE_ADC_CHANNEL_2_CHARACTERISTIC_UUID, "ADC channel 2 voltage");
+    adc_channel_3_characteristic_ = create_adc_channel_characteristic(
+        BLE_ADC_CHANNEL_3_CHARACTERISTIC_UUID, "ADC channel 3 voltage");
+    adc_channel_4_characteristic_ = create_adc_channel_characteristic(
+        BLE_ADC_CHANNEL_4_CHARACTERISTIC_UUID, "ADC channel 4 voltage");
+    device_id_characteristic_ = create_device_id_characteristic();
+    software_version_characteristic_ = create_software_version_characteristic();
+    board_version_characteristic_ = create_board_version_characteristic();
+    serial_number_characteristic_ = create_serial_number_characteristic();
+    protocol_version_characteristic_ = create_protocol_version_characteristic();
+
+    #if BLE_SERIAL
+        const bool created = millis_characteristic_ != nullptr &&
+                             supply_voltage_characteristic_ != nullptr &&
+                             adc_channel_1_characteristic_ != nullptr &&
+                             adc_channel_2_characteristic_ != nullptr &&
+                             adc_channel_3_characteristic_ != nullptr &&
+                             adc_channel_4_characteristic_ != nullptr &&
+                             device_id_characteristic_ != nullptr &&
+                             software_version_characteristic_ != nullptr &&
+                             board_version_characteristic_ != nullptr &&
+                             serial_number_characteristic_ != nullptr &&
+                             protocol_version_characteristic_ != nullptr;
+        Serial.println(created
+            ? "[BLE] GATT characteristics created."
+            : "[BLE] Characteristic creation failed.");
+    #endif
+}
+
+/** @brief Запускает созданный GATT-сервис регистратора. */
+void BLE::start_service() {
+    if (ble_server_ == nullptr || ble_service_ == nullptr) {
+        #if BLE_SERIAL
+            Serial.println("[BLE] Service start failed: BLE objects are not initialized.");
+        #endif
+        return;
+    }
+
+    ble_server_->start();
+
+    #if BLE_SERIAL
+        Serial.println("[BLE] GATT service started.");
+    #endif
+}
+
+/** @brief Запускает рекламу BLE-устройства. */
+void BLE::start_advertising() {
+    if (ble_server_ == nullptr || ble_service_ == nullptr || millis_characteristic_ == nullptr) {
+        #if BLE_SERIAL
+            Serial.println("[BLE] Advertising start failed: BLE objects are not initialized.");
+        #endif
+        return;
+    }
+
+    NimBLEAdvertising* advertising = NimBLEDevice::getAdvertising();
+    advertising->setName(DEVICE_NAME);
+    advertising->addServiceUUID(BLE_SERVICE_UUID);
+    advertising->enableScanResponse(true);
+
+    const bool started = advertising->start();
+
+    #if BLE_SERIAL
+        Serial.println(started
+            ? "[BLE] Advertising started."
+            : "[BLE] Advertising start failed.");
+        Serial.printf("[BLE] Advertising state: %s\n",
+            advertising->isAdvertising() ? "ACTIVE" : "INACTIVE");
+    #endif
+}
+
+/** @brief Обновляет характеристику времени и отправляет ее по уведомлению. */
+void BLE::update_millis() {
+    if (millis_characteristic_ == nullptr) {
+        return;
+    }
+
+    millis_characteristic_->setValue(millis());
+
+    if (ble_server_ != nullptr && ble_server_->getConnectedCount() > 0) {
+        millis_characteristic_->notify();
+    }
+}
+
+/**
+ * @brief Обновляет динамические характеристики данными приложения.
+ * @param state Снимок актуального состояния регистратора.
+ */
+void BLE::update_state(const BleDeviceState& state)
+{
+    if (supply_voltage_characteristic_ == nullptr) {
+        #if BLE_SERIAL
+            Serial.println("[BLE] State update skipped: supply voltage characteristic is not initialized.");
+        #endif
+        return;
+    }
+
+    supply_voltage_characteristic_->setValue(state.supply_voltage);
+    adc_channel_1_characteristic_->setValue(state.adc_channel_1_voltage);
+    adc_channel_2_characteristic_->setValue(state.adc_channel_2_voltage);
+    adc_channel_3_characteristic_->setValue(state.adc_channel_3_voltage);
+    adc_channel_4_characteristic_->setValue(state.adc_channel_4_voltage);
+
+    if (ble_server_ != nullptr && ble_server_->getConnectedCount() > 0) {
+        supply_voltage_characteristic_->notify();
+        adc_channel_1_characteristic_->notify();
+        adc_channel_2_characteristic_->notify();
+        adc_channel_3_characteristic_->notify();
+        adc_channel_4_characteristic_->notify();
+    }
+}

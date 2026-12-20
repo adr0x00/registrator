@@ -1,0 +1,81 @@
+/**
+ * @file        ble.h
+ * @brief       Класс BLE-интерфейса регистратора
+ * @details     Объявляет единый объект управления BLE, GATT и advertising.
+ * @author      Benca Roman
+ * @date        20 дек. 2026 г.
+ */
+#pragma once
+
+#include <Arduino.h>
+#include <NimBLEDevice.h>
+
+#define BLE_SERIAL 1
+
+/**
+ * @brief Текущие динамические данные регистратора для передачи по BLE.
+ */
+struct BleDeviceState {
+    float supply_voltage = 0.0f;
+    float adc_channel_1_voltage = 0.0f;
+    float adc_channel_2_voltage = 0.0f;
+    float adc_channel_3_voltage = 0.0f;
+    float adc_channel_4_voltage = 0.0f;
+};
+
+/**
+ * @brief Управляет BLE-стеком, GATT-сервисом и характеристиками регистратора.
+ */
+class BLE {
+public:
+    /** @brief Инициализирует BLE-стек и создает GATT-сервер. */
+    void init();
+    /** @brief Создает основной GATT-сервис регистратора. */
+    void create_service();
+    /** @brief Создает все GATT-характеристики сервиса. */
+    void create_characteristics();
+    /** @brief Запускает созданный GATT-сервис. */
+    void start_service();
+    /** @brief Запускает advertising BLE-устройства. */
+    void start_advertising();
+    /** @brief Обновляет характеристику времени и отправляет notification. */
+    void update_millis();
+
+    /**
+     * @brief Обновляет BLE-характеристики актуальными данными приложения.
+     * @param state Снимок динамического состояния регистратора.
+     */
+    void update_state(const BleDeviceState& state);
+
+private:
+    class ServerCallbacks;
+
+    NimBLECharacteristic* create_read_characteristic(
+        const char* uuid,
+        const char* value,
+        const char* description);
+    NimBLECharacteristic* create_millis_characteristic();
+    NimBLECharacteristic* create_supply_voltage_characteristic();
+    NimBLECharacteristic* create_adc_channel_characteristic(
+        const char* uuid,
+        const char* description);
+    NimBLECharacteristic* create_device_id_characteristic();
+    NimBLECharacteristic* create_software_version_characteristic();
+    NimBLECharacteristic* create_board_version_characteristic();
+    NimBLECharacteristic* create_serial_number_characteristic();
+    NimBLECharacteristic* create_protocol_version_characteristic();
+
+    NimBLEServer* ble_server_ = nullptr;
+    NimBLEService* ble_service_ = nullptr;
+    NimBLECharacteristic* millis_characteristic_ = nullptr;
+    NimBLECharacteristic* supply_voltage_characteristic_ = nullptr;
+    NimBLECharacteristic* adc_channel_1_characteristic_ = nullptr;
+    NimBLECharacteristic* adc_channel_2_characteristic_ = nullptr;
+    NimBLECharacteristic* adc_channel_3_characteristic_ = nullptr;
+    NimBLECharacteristic* adc_channel_4_characteristic_ = nullptr;
+    NimBLECharacteristic* device_id_characteristic_ = nullptr;
+    NimBLECharacteristic* software_version_characteristic_ = nullptr;
+    NimBLECharacteristic* board_version_characteristic_ = nullptr;
+    NimBLECharacteristic* serial_number_characteristic_ = nullptr;
+    NimBLECharacteristic* protocol_version_characteristic_ = nullptr;
+};
