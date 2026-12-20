@@ -20,7 +20,10 @@
     
     //tft.drawString("Advertising started!",5, printY+=h);
 
-    tft.drawString("Запуск BLE сервера...",5, printY+=h);
+void init_BLE()
+    {
+
+    uniprint("Запуск BLE сервера...");
 
     // Инициализация устройства с именем "Registrator"
     NimBLEDevice::init("Registrator");
@@ -32,8 +35,10 @@
     NimBLEService* pService = pServer->createService(SERVICE_UUID);
 
     // 1. Характеристика TX (отправка данных с ESP32 на телефон)
-    pTxCharacteristic = pService->createCharacteristic( CHARACTERISTIC_UUID_TX, NIMBLE_PROPERTY::NOTIFY );
-
+    //NimBLECharacteristic* 
+    pTxCharacteristic = pService->createCharacteristic( CHARACTERISTIC_UUID_TX, NIMBLE_PROPERTY::NOTIFY | NIMBLE_PROPERTY::INDICATE);
+    pTxCharacteristic->setCallbacks(new TxCallbacks());
+    
     // 2. Характеристика RX (прием данных с телефона на ESP32)
     NimBLECharacteristic* pRxCharacteristic = pService->createCharacteristic( CHARACTERISTIC_UUID_RX, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR );
     pRxCharacteristic->setCallbacks(new RxCallbacks());
@@ -48,3 +53,4 @@
     pAdvertising->start();
 
     uniprint("Ожидание подключения...");
+    }

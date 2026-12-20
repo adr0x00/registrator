@@ -39,12 +39,23 @@
         //tft.drawString("Send msg", FRAME_X+ 2, 291);
     }
 
-void uniprint(String str) // Print string to serial and display
+void uniprint(String str, int DoNotShift=0) // Print string to serial and display
     {
         if(use_touchscreen) {
                               #ifdef use_touchscreen
                               tft.drawString(str, 5, printY+=h);
+                              if(DoNotShift==1) printY-=h;
                               #endif
                             }
-        else                Serial.println(str);
+        //else
+                        Serial.println(str);
+
+        //если экран ЕСТЬ переполнился по вертикали
+        if(printY>300 && use_touchscreen) {  printY=20;
+                                      #ifdef use_touchscreen
+                                      tft.fillScreen(TFT_BLACK);
+                                      tft.setTextColor(TFT_GREEN); tft.drawCentreString("Events log:", 120, 0, 2);
+                                      tft.setTextSize(1); tft.setTextColor(TFT_GREEN, TFT_BLACK);
+                                      #endif
+                                    }
     }
