@@ -54,6 +54,8 @@ private:
         const char* uuid,
         const char* value,
         const char* description);
+    NimBLECharacteristic* create_channel_to_device_characteristic();
+    NimBLECharacteristic* create_channel_from_device_characteristic();
     NimBLECharacteristic* create_millis_characteristic();
     NimBLECharacteristic* create_supply_voltage_characteristic();
     NimBLECharacteristic* create_adc_channel_characteristic(
@@ -67,6 +69,8 @@ private:
 
     NimBLEServer* ble_server_ = nullptr;
     NimBLEService* ble_service_ = nullptr;
+    NimBLECharacteristic* channel_to_device_characteristic_ = nullptr;
+    NimBLECharacteristic* channel_from_device_characteristic_ = nullptr;
     NimBLECharacteristic* millis_characteristic_ = nullptr;
     NimBLECharacteristic* supply_voltage_characteristic_ = nullptr;
     NimBLECharacteristic* adc_channel_1_characteristic_ = nullptr;

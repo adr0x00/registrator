@@ -7,6 +7,7 @@
 
 #define LED_PIN 2
 #define ALRD_IT_PIN 4   // D4
+#define JOURNAL_LOG   "JOURNAL LOG: IA: 1.23A, IB: 1.32A, IC: 1.25A: START WORK MODE"
 
 Registrator reg;
 CurrentSensor cs;
@@ -101,3 +102,4 @@ void loop()
     ble.update_state(ble_state);
   }
 }
+

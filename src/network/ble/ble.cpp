@@ -12,6 +12,8 @@
 #define LED_PIN 2
 #define DEVICE_NAME "REGISTRATOR"
 #define BLE_SERVICE_UUID "395f1c6e-4019-4554-892a-3c3aff338e1c"
+#define BLE_CHANNEL_TO_DEVICE_UUID "8f9b0100-4019-4554-892a-3c3aff338e1c"
+#define BLE_CHANNEL_FROM_DEVICE_UUID "8f9b0101-4019-4554-892a-3c3aff338e1c"
 #define BLE_MILLIS_CHARACTERISTIC_UUID "c9fd2927-0039-4d2f-a724-f568cd83c4fa"
 #define BLE_SUPPLY_VOLTAGE_CHARACTERISTIC_UUID "8f9b0010-4019-4554-892a-3c3aff338e1c"
 #define BLE_ADC_CHANNEL_1_CHARACTERISTIC_UUID "8f9b0011-4019-4554-892a-3c3aff338e1c"
@@ -94,6 +96,42 @@ NimBLECharacteristic* BLE::create_read_characteristic(
     NimBLEDescriptor* descriptor = characteristic->createDescriptor(
         "2901", NIMBLE_PROPERTY::READ, 64);
     descriptor->setValue(description);
+
+    return characteristic;
+}
+
+/**
+ * @brief Создает канал приема кадров от смартфона.
+ * @return Указатель на характеристику записи или nullptr при ошибке.
+ */
+NimBLECharacteristic* BLE::create_channel_to_device_characteristic() {
+    if (ble_service_ == nullptr) {
+        return nullptr;
+    }
+
+    NimBLECharacteristic* characteristic = ble_service_->createCharacteristic(
+        BLE_CHANNEL_TO_DEVICE_UUID, NIMBLE_PROPERTY::WRITE);
+    NimBLEDescriptor* descriptor = characteristic->createDescriptor(
+        "2901", NIMBLE_PROPERTY::READ, 64);
+    descriptor->setValue("Application frames from smartphone to device");
+
+    return characteristic;
+}
+
+/**
+ * @brief Создает канал передачи кадров от регистратора к смартфону.
+ * @return Указатель на характеристику уведомлений или nullptr при ошибке.
+ */
+NimBLECharacteristic* BLE::create_channel_from_device_characteristic() {
+    if (ble_service_ == nullptr) {
+        return nullptr;
+    }
+
+    NimBLECharacteristic* characteristic = ble_service_->createCharacteristic(
+        BLE_CHANNEL_FROM_DEVICE_UUID, NIMBLE_PROPERTY::NOTIFY);
+    NimBLEDescriptor* descriptor = characteristic->createDescriptor(
+        "2901", NIMBLE_PROPERTY::READ, 64);
+    descriptor->setValue("Application frames from device to smartphone");
 
     return characteristic;
 }
@@ -188,6 +226,8 @@ void BLE::create_characteristics() {
         return;
     }
 
+    channel_to_device_characteristic_ = create_channel_to_device_characteristic();
+    channel_from_device_characteristic_ = create_channel_from_device_characteristic();
     millis_characteristic_ = create_millis_characteristic();
     supply_voltage_characteristic_ = create_supply_voltage_characteristic();
     adc_channel_1_characteristic_ = create_adc_channel_characteristic(
@@ -205,7 +245,9 @@ void BLE::create_characteristics() {
     protocol_version_characteristic_ = create_protocol_version_characteristic();
 
     #if BLE_SERIAL
-        const bool created = millis_characteristic_ != nullptr &&
+        const bool created = channel_to_device_characteristic_ != nullptr &&
+                             channel_from_device_characteristic_ != nullptr &&
+                             millis_characteristic_ != nullptr &&
                              supply_voltage_characteristic_ != nullptr &&
                              adc_channel_1_characteristic_ != nullptr &&
                              adc_channel_2_characteristic_ != nullptr &&
