@@ -79,7 +79,7 @@ void loop()
 {
   // reg.analog.inface_update_currents({current, current, current});
   // reg.analog.inface_update_power_voltage(3.0f);
-  // reg.loop();
+  // reg.loop(); 
 
   cs.task();
   ble_protocol.task();
