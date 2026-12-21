@@ -11,6 +11,8 @@
 
 #define LED_PIN 2
 #define DEVICE_NAME "REGISTRATOR"
+#define BLE_ADVERTISING_MIN_INTERVAL 160
+#define BLE_ADVERTISING_MAX_INTERVAL 320
 #define BLE_SERVICE_UUID "395f1c6e-4019-4554-892a-3c3aff338e1c"
 #define BLE_CHANNEL_TO_DEVICE_UUID "8f9b0100-4019-4554-892a-3c3aff338e1c"
 #define BLE_CHANNEL_FROM_DEVICE_UUID "8f9b0101-4019-4554-892a-3c3aff338e1c"
@@ -45,6 +47,107 @@ public:
         #endif
     }
 };
+
+/**
+ * @brief Выводит байты, принятые от смартфона через транспортный канал.
+ */
+class BLE::ChannelToDeviceCallbacks final : public NimBLECharacteristicCallbacks {
+public:
+    explicit ChannelToDeviceCallbacks(BLE* ble) : ble_(ble) {}
+
+    void onWrite(NimBLECharacteristic* characteristic, NimBLEConnInfo&) override {
+        if (ble_ == nullptr || characteristic == nullptr) {
+            return;
+        }
+
+        const std::string value = characteristic->getValue();
+        ble_->push_received_frame(
+            reinterpret_cast<const uint8_t*>(value.data()),
+            static_cast<uint16_t>(value.size()));
+    }
+
+private:
+    BLE* ble_ = nullptr;
+};
+
+/**
+ * @brief Отслеживает подписку смартфона на уведомления исходящего канала.
+ */
+class BLE::ChannelFromDeviceCallbacks final : public NimBLECharacteristicCallbacks {
+public:
+    explicit ChannelFromDeviceCallbacks(BLE* ble) : ble_(ble) {}
+
+    void onSubscribe(NimBLECharacteristic*, NimBLEConnInfo&, uint16_t sub_value) override {
+        if (ble_ == nullptr) {
+            return;
+        }
+
+        ble_->notifications_enabled_ = sub_value != 0U;
+
+        #if BLE_SERIAL
+            if (ble_->notifications_enabled_) {
+                Serial.println("[BLE] Smartphone subscribed to CHANNEL_FROM_DEVICE notifications.");
+            } else {
+                Serial.println("[BLE] Smartphone unsubscribed from CHANNEL_FROM_DEVICE notifications.");
+            }
+        #endif
+    }
+
+private:
+    BLE* ble_ = nullptr;
+};
+
+/** @brief Передает байты от BLE-транспорта парсеру очереди кадров. */
+void BLE::push_received_frame(const uint8_t* data, uint16_t length) {
+    frame_queue_.push_raw(data, length);
+}
+
+/** @brief Возвращает очередь, в которую транспорт помещает входящие кадры. */
+BLEFrameQueue& BLE::frame_queue() {
+    return frame_queue_;
+}
+
+/** @brief Возвращает очередь кадров, ожидающих отправки смартфону. */
+BLEFrameQueue& BLE::outgoing_frame_queue() {
+    return outgoing_frame_queue_;
+}
+
+/**
+ * @brief Отправляет максимум один кадр из TX-очереди через BLE notification.
+ * @details Кадр отправляется только после подключения и подписки смартфона.
+ */
+void BLE::task() {
+    if (!notifications_enabled_ || ble_server_ == nullptr ||
+        channel_from_device_characteristic_ == nullptr ||
+        ble_server_->getConnectedCount() == 0) {
+        return;
+    }
+
+    BleFrame frame;
+    if (!outgoing_frame_queue_.pop(frame)) {
+        return;
+    }
+
+    uint8_t raw_frame[BLE_FRAME_HEADER_SIZE + BLE_FRAME_MAX_PAYLOAD_SIZE] = {};
+    raw_frame[0] = frame.meta;
+    raw_frame[1] = frame.operation_code;
+    raw_frame[2] = frame.request_id;
+    raw_frame[3] = frame.payload_length;
+
+    for (uint8_t index = 0U; index < frame.payload_length; ++index) {
+        raw_frame[BLE_FRAME_HEADER_SIZE + index] = frame.payload[index];
+    }
+
+    channel_from_device_characteristic_->setValue(
+        raw_frame, BLE_FRAME_HEADER_SIZE + frame.payload_length);
+    channel_from_device_characteristic_->notify();
+
+    #if BLE_SERIAL
+        Serial.printf("[BLE] Frame sent, operation=0x%02X, request_id=%u, length=%u\n",
+                      frame.operation_code, frame.request_id,
+                      BLE_FRAME_HEADER_SIZE + frame.payload_length);
+    #endif
+}
 
 /** @brief Инициализирует BLE-стек и создает GATT-сервер. */
 void BLE::init() {
@@ -111,6 +214,7 @@ NimBLECharacteristic* BLE::create_channel_to_device_characteristic() {
 
     NimBLECharacteristic* characteristic = ble_service_->createCharacteristic(
         BLE_CHANNEL_TO_DEVICE_UUID, NIMBLE_PROPERTY::WRITE);
+    characteristic->setCallbacks(new ChannelToDeviceCallbacks(this));
     NimBLEDescriptor* descriptor = characteristic->createDescriptor(
         "2901", NIMBLE_PROPERTY::READ, 64);
     descriptor->setValue("Application frames from smartphone to device");
@@ -129,6 +233,7 @@ NimBLECharacteristic* BLE::create_channel_from_device_characteristic() {
 
     NimBLECharacteristic* characteristic = ble_service_->createCharacteristic(
         BLE_CHANNEL_FROM_DEVICE_UUID, NIMBLE_PROPERTY::NOTIFY);
+    characteristic->setCallbacks(new ChannelFromDeviceCallbacks(this));
     NimBLEDescriptor* descriptor = characteristic->createDescriptor(
         "2901", NIMBLE_PROPERTY::READ, 64);
     descriptor->setValue("Application frames from device to smartphone");
@@ -293,6 +398,8 @@ void BLE::start_advertising() {
     advertising->setName(DEVICE_NAME);
     advertising->addServiceUUID(BLE_SERVICE_UUID);
     advertising->enableScanResponse(true);
+    advertising->setMinInterval(BLE_ADVERTISING_MIN_INTERVAL);
+    advertising->setMaxInterval(BLE_ADVERTISING_MAX_INTERVAL);
 
     const bool started = advertising->start();
 

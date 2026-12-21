@@ -9,6 +9,7 @@
 
 #include <Arduino.h>
 #include <NimBLEDevice.h>
+#include "ble_queue.h"
 
 #define BLE_SERIAL 1
 
@@ -47,8 +48,20 @@ public:
      */
     void update_state(const BleDeviceState& state);
 
+    /** @brief Возвращает очередь входящих кадров BLE. */
+    BLEFrameQueue& frame_queue();
+    /** @brief Возвращает очередь исходящих кадров BLE. */
+    BLEFrameQueue& outgoing_frame_queue();
+    /** @brief Отправляет один ожидающий кадр через notify. */
+    void task();
+
 private:
     class ServerCallbacks;
+    class ChannelToDeviceCallbacks;
+    class ChannelFromDeviceCallbacks;
+
+    /** @brief Передает принятые байты в очередь кадров. */
+    void push_received_frame(const uint8_t* data, uint16_t length);
 
     NimBLECharacteristic* create_read_characteristic(
         const char* uuid,
@@ -82,4 +95,7 @@ private:
     NimBLECharacteristic* board_version_characteristic_ = nullptr;
     NimBLECharacteristic* serial_number_characteristic_ = nullptr;
     NimBLECharacteristic* protocol_version_characteristic_ = nullptr;
+    BLEFrameQueue frame_queue_;
+    BLEFrameQueue outgoing_frame_queue_;
+    bool notifications_enabled_ = false;
 };

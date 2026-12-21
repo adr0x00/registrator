@@ -4,6 +4,7 @@
 #include <Wire.h>
 #include "i_sens.h"
 #include "network/ble/ble.h"
+#include "network/ble/ble_protocol.h"
 
 #define LED_PIN 2
 #define ALRD_IT_PIN 4   // D4
@@ -13,6 +14,7 @@ Registrator reg;
 CurrentSensor cs;
 ADCPort adc;
 BLE ble;
+BLEProtocol ble_protocol(ble.frame_queue(), ble.outgoing_frame_queue());
 BleDeviceState ble_state;
 const float current = 3.0f;
 
@@ -80,6 +82,8 @@ void loop()
   // // reg.loop();
 
   cs.task();
+  ble_protocol.task();
+  ble.task();
 
   static uint32_t last_millis_update = 0;
   const uint32_t now_ms = millis();

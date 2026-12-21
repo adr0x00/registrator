@@ -16,7 +16,7 @@
 /* INCLUDE ---------------------------------------------------------------------------*/
 #include "i_sens.h"
 #include "portable/adc_port.h"
-#define CS_DEBUG 1
+#define CS_DEBUG 0
 extern ADCPort adc;
 
 /* DEFINE ----------------------------------------------------------------------------*/
@@ -88,9 +88,9 @@ void CurrentSensor::task()
                 }
 
                 if (n_cnt >= N_CNT) {
-
-                #if CS_DEBUG
                     const double average = static_cast<double>(sum) / n_cnt;
+
+                    #if CS_DEBUG
                     Serial.printf("[CS] Average ADC value over %u samples: %.2f counts\n",
                                   static_cast<unsigned int>(n_cnt),
                                   average);
