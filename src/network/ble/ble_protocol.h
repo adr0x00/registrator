@@ -28,6 +28,7 @@ private:
     BLEFrameQueue& frame_queue_;
     BLEFrameQueue& outgoing_frame_queue_;
     bool journal_transfer_active_ = false;
+    bool journal_end_pending_ = false;
     uint8_t journal_request_id_ = 0U;
     uint32_t journal_offset_ = 0U;
 };

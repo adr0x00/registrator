@@ -17,6 +17,8 @@ namespace {
     constexpr uint8_t JOURNAL_READ_OPERATION_CODE = 0x02U;
     constexpr uint8_t JOURNAL_SIZE_OPERATION_CODE = 0x03U;
     constexpr uint8_t JOURNAL_DATA_OPERATION_CODE = 0x04U;
+    constexpr uint8_t JOURNAL_END_OPERATION_CODE = 0x06U;
+    constexpr uint8_t JOURNAL_DONE_OPERATION_CODE = 0x09U;
     constexpr uint8_t JOURNAL_DATA_SIZE = 12U;
 
     constexpr char TEST_JOURNAL[] =
@@ -39,6 +41,24 @@ namespace {
                (static_cast<uint32_t>(frame.payload[1]) << 8U) |
                (static_cast<uint32_t>(frame.payload[2]) << 16U) |
                (static_cast<uint32_t>(frame.payload[3]) << 24U);
+    }
+
+    /** @brief Вычисляет CRC32/ISO-HDLC для блока журнала. */
+    uint32_t calculate_crc32(const char* data, size_t length) {
+        uint32_t crc = 0xFFFFFFFFU;
+
+        for (size_t index = 0U; index < length; ++index) {
+            crc ^= static_cast<uint8_t>(data[index]);
+            for (uint8_t bit = 0U; bit < 8U; ++bit) {
+                if ((crc & 1U) != 0U) {
+                    crc = (crc >> 1U) ^ 0xEDB88320U;
+                } else {
+                    crc >>= 1U;
+                }
+            }
+        }
+
+        return crc ^ 0xFFFFFFFFU;
     }
 }
 
@@ -81,6 +101,7 @@ void BLEProtocol::task() {
                 const uint32_t offset = read_uint32_le(frame);
                 if (offset <= strlen(TEST_JOURNAL)) {
                     journal_transfer_active_ = true;
+                    journal_end_pending_ = false;
                     journal_request_id_ = frame.request_id;
                     journal_offset_ = offset;
 
@@ -97,19 +118,50 @@ void BLEProtocol::task() {
                                   static_cast<unsigned int>(offset));
                 }
             }
+        } else if (frame.operation_code == JOURNAL_DONE_OPERATION_CODE) {
+            if (frame.payload_length == 0U) {
+                journal_transfer_active_ = false;
+                journal_end_pending_ = false;
+                Serial.printf("[BLE Protocol] JOURNAL_DONE accepted, request_id=%u\n",
+                              frame.request_id);
+            } else {
+                Serial.printf("[BLE Protocol] JOURNAL_DONE has invalid payload, length=%u\n",
+                              frame.payload_length);
+            }
         } else {
             Serial.printf("[BLE Protocol] Unknown operation: 0x%02X, request_id=%u\n",
                           frame.operation_code, frame.request_id);
         }
     }
 
-    if (!journal_transfer_active_ || outgoing_frame_queue_.size() != 0U) {
+    if (outgoing_frame_queue_.size() != 0U) {
         return;
     }
 
     const uint32_t journal_size = static_cast<uint32_t>(strlen(TEST_JOURNAL));
-    if (journal_offset_ >= journal_size) {
+
+    if (journal_end_pending_) {
+        uint8_t raw_frame[BLE_FRAME_HEADER_SIZE + 8U] = {};
+        raw_frame[0] = 0x00U;
+        raw_frame[1] = JOURNAL_END_OPERATION_CODE;
+        raw_frame[2] = journal_request_id_;
+        raw_frame[3] = 0x08U;
+        write_uint32_le(raw_frame + BLE_FRAME_HEADER_SIZE, journal_size);
+        write_uint32_le(raw_frame + BLE_FRAME_HEADER_SIZE + 4U,
+                        calculate_crc32(TEST_JOURNAL, journal_size));
+        outgoing_frame_queue_.push_raw(raw_frame, sizeof(raw_frame));
+        journal_end_pending_ = false;
         journal_transfer_active_ = false;
+        Serial.println("[BLE Protocol] JOURNAL_END queued.");
+        return;
+    }
+
+    if (!journal_transfer_active_) {
+        return;
+    }
+
+    if (journal_offset_ >= journal_size) {
+        journal_end_pending_ = true;
         return;
     }
 
@@ -125,4 +177,8 @@ void BLEProtocol::task() {
            TEST_JOURNAL + journal_offset_, chunk_size);
     outgoing_frame_queue_.push_raw(raw_frame, BLE_FRAME_HEADER_SIZE + 4U + chunk_size);
     journal_offset_ += chunk_size;
+
+    if (journal_offset_ >= journal_size) {
+        journal_end_pending_ = true;
+    }
 }

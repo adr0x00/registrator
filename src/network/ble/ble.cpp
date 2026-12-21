@@ -11,8 +11,8 @@
 
 #define LED_PIN 2
 #define DEVICE_NAME "REGISTRATOR"
-#define BLE_ADVERTISING_MIN_INTERVAL 32
-#define BLE_ADVERTISING_MAX_INTERVAL 32
+#define BLE_ADVERTISING_MIN_INTERVAL 160
+#define BLE_ADVERTISING_MAX_INTERVAL 240
 #define BLE_SERVICE_UUID "395f1c6e-4019-4554-892a-3c3aff338e1c"
 #define BLE_CHANNEL_TO_DEVICE_UUID "8f9b0100-4019-4554-892a-3c3aff338e1c"
 #define BLE_CHANNEL_FROM_DEVICE_UUID "8f9b0101-4019-4554-892a-3c3aff338e1c"
@@ -156,6 +156,7 @@ void BLE::init() {
     #endif
 
     NimBLEDevice::init(DEVICE_NAME);
+    NimBLEDevice::setDeviceName(DEVICE_NAME);       /** @warning не удалять, либа не рекламирует имя пока не установить его */
     ble_server_ = NimBLEDevice::createServer();
     ble_server_->setCallbacks(new ServerCallbacks());
     ble_server_->advertiseOnDisconnect(true);
@@ -397,7 +398,7 @@ void BLE::start_advertising() {
     NimBLEAdvertising* advertising = NimBLEDevice::getAdvertising();
     advertising->setName(DEVICE_NAME);
     advertising->addServiceUUID(BLE_SERVICE_UUID);
-    advertising->enableScanResponse(true);
+    advertising->enableScanResponse(false);
     advertising->setMinInterval(BLE_ADVERTISING_MIN_INTERVAL);
     advertising->setMaxInterval(BLE_ADVERTISING_MAX_INTERVAL);
 
