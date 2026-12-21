@@ -21,13 +21,17 @@
 #include "ADS1115.h"    /* <- Портируемый АЦП */
 #include <Arduino.h>
 /* DEFINE ----------------------------------------------------------------------------*/
-#define  ADC_PORT_DEBUB 1  /* Включает отладку слоя в последовательный порт */
+#define  ADC_PORT_DEBUB     0  /* Включает отладку слоя в последовательный порт */
+#define  VOLTS_PER_COUNT    0.000125f    /* VCC(ADC) / RES */
 /* MACRO -----------------------------------------------------------------------------*/
 /* TYPEDEF ---------------------------------------------------------------------------*/
 /* PROTOTYPE FUNCTIONS ---------------------------------------------------------------*/
 /* VARIABLE --------------------------------------------------------------------------*/
 namespace {
     ADS1115::ADS1115_ADC adc(ADS1115::I2CAddress::Gnd);
+    bool all_channels_scan_active = false;
+    uint8_t all_channels_scan_index = 0;
+    adc_group_t all_channels_scan_result = {};
 }
 
 /* PRIVATE FUNCTIONS -----------------------------------------------------------------*/
@@ -313,4 +317,126 @@ ADC_PORT_Value ADCPort::port_read_values(ADC_PORT_Channel channel)
                   static_cast<int>(raw_value));
 #endif
     return static_cast<ADC_PORT_Value>(raw_value);
+}
+
+float ADCPort::port_read_voltage(ADC_PORT_Channel channel)
+{
+    constexpr ADC_PORT_Value invalid_raw_value = UINT16_MAX;
+    constexpr float invalid_voltage = -1.0f;
+    
+    const ADC_PORT_Value raw_value = port_read_values(channel);
+    
+    if (raw_value == invalid_raw_value) {
+        #if ADC_PORT_DEBUB
+            Serial.println("[ADC Port] Voltage read failed: no valid ADC value.");
+        #endif
+        return invalid_voltage;
+    }
+
+    const float voltage = static_cast<float>(raw_value) * VOLTS_PER_COUNT;
+#if ADC_PORT_DEBUB
+    Serial.printf("[ADC Port] AIN%u voltage: %.6f V\n",
+                  static_cast<unsigned int>(static_cast<uint8_t>(channel)),
+                  static_cast<double>(voltage));
+#endif
+    return voltage;
+}
+
+ADC_PORT_Status ADCPort::port_all_start()
+{
+    if (all_channels_scan_active) {
+#if ADC_PORT_DEBUB
+        Serial.println("[ADC Port] All-channel scan is already running.");
+#endif
+        return ADC_PORT_Status::ADC_PORT_BUSY;
+    }
+
+    all_channels_scan_result = {};
+    all_channels_scan_index = 0;
+
+    const ADC_PORT_Status start_status =
+        port_start(ADC_PORT_Channel::ADC_PORT_CHANNEL_1);
+    if (start_status != ADC_PORT_Status::ADC_PORT_OK) {
+#if ADC_PORT_DEBUB
+        Serial.printf("[ADC Port] Failed to start all-channel scan, status: %u\n",
+                      static_cast<unsigned int>(start_status));
+#endif
+        return start_status;
+    }
+
+    all_channels_scan_active = true;
+#if ADC_PORT_DEBUB
+    Serial.println("[ADC Port] All-channel scan started (sequential).");
+#endif
+    return ADC_PORT_Status::ADC_PORT_OK;
+}
+
+adc_group_t ADCPort::port_read_all_voltage()
+{
+    adc_group_t result = {};
+    result.status = ADC_PORT_Status::ADC_PORT_ERROR;
+
+    if (!all_channels_scan_active) {
+#if ADC_PORT_DEBUB
+        Serial.println("[ADC Port] All-channel read requested without an active scan.");
+#endif
+        return result;
+    }
+
+    const ADC_PORT_Channel channel =
+        static_cast<ADC_PORT_Channel>(all_channels_scan_index);
+    const float voltage = port_read_voltage(channel);
+
+    if (status == ADC_PORT_Status::ADC_PORT_BUSY) {
+        result.status = ADC_PORT_Status::ADC_PORT_BUSY;
+        for (uint8_t index = 0; index < ADC_PORT_CHANNEL_COUNT; ++index) {
+            result.ch[index] = all_channels_scan_result.ch[index];
+        }
+        return result;
+    }
+
+    if (status != ADC_PORT_Status::ADC_PORT_OK) {
+        all_channels_scan_active = false;
+#if ADC_PORT_DEBUB
+        Serial.printf("[ADC Port] All-channel scan failed on channel %u.\n",
+                      static_cast<unsigned int>(all_channels_scan_index + 1U));
+#endif
+        return result;
+    }
+
+    all_channels_scan_result.ch[all_channels_scan_index] = voltage;
+#if ADC_PORT_DEBUB
+    Serial.printf("[ADC Port] Channel %u voltage captured: %.6f V\n",
+                  static_cast<unsigned int>(all_channels_scan_index + 1U),
+                  static_cast<double>(voltage));
+#endif
+
+    ++all_channels_scan_index;
+    if (all_channels_scan_index < ADC_PORT_CHANNEL_COUNT) {
+        const ADC_PORT_Status start_status =
+            port_start(static_cast<ADC_PORT_Channel>(all_channels_scan_index));
+        if (start_status != ADC_PORT_Status::ADC_PORT_OK) {
+            all_channels_scan_active = false;
+#if ADC_PORT_DEBUB
+            Serial.printf("[ADC Port] Failed to start channel %u, status: %u\n",
+                          static_cast<unsigned int>(all_channels_scan_index + 1U),
+                          static_cast<unsigned int>(start_status));
+#endif
+            return result;
+        }
+
+        result.status = ADC_PORT_Status::ADC_PORT_BUSY;
+        for (uint8_t index = 0; index < ADC_PORT_CHANNEL_COUNT; ++index) {
+            result.ch[index] = all_channels_scan_result.ch[index];
+        }
+        return result;
+    }
+
+    all_channels_scan_active = false;
+    all_channels_scan_result.status = ADC_PORT_Status::ADC_PORT_OK;
+    result = all_channels_scan_result;
+#if ADC_PORT_DEBUB
+    Serial.println("[ADC Port] All-channel scan completed.");
+#endif
+    return result;
 }
