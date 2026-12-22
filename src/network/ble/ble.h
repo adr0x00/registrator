@@ -11,7 +11,7 @@
 #include <NimBLEDevice.h>
 #include "ble_queue.h"
 
-#define BLE_SERIAL 1
+#define BLE_SERIAL 0
 
 /**
  * @brief Текущие динамические данные регистратора для передачи по BLE.

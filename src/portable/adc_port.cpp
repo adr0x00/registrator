@@ -22,7 +22,7 @@
 #include <Arduino.h>
 /* DEFINE ----------------------------------------------------------------------------*/
 #define  ADC_PORT_DEBUB     0  /* Включает отладку слоя в последовательный порт */
-#define  VOLTS_PER_COUNT    0.000125f    /* VCC(ADC) / RES */
+#define  VOLTS_PER_COUNT    (2.048f / 32768.0f)  /* 62,5 мкВ при PGA ±2,048 В */
 /* MACRO -----------------------------------------------------------------------------*/
 /* TYPEDEF ---------------------------------------------------------------------------*/
 /* PROTOTYPE FUNCTIONS ---------------------------------------------------------------*/
@@ -98,7 +98,7 @@ ADC_PORT_Status ADCPort::port_configure()
     }
 
     constexpr ADS1115::Mux adc_mux = ADS1115::Mux::P0_GND;
-    constexpr ADS1115::Pga adc_pga = ADS1115::Pga::FSR_4_096V;
+    constexpr ADS1115::Pga adc_pga = ADS1115::Pga::FSR_2_048V;
     constexpr ADS1115::AdcMode adc_mode = ADS1115::AdcMode::SingleShot;
     constexpr ADS1115::DataRate adc_data_rate = ADS1115::DataRate::SPS_860;
     constexpr ADS1115::CompMode comparator_mode = ADS1115::CompMode::Traditional;
@@ -114,7 +114,12 @@ ADC_PORT_Status ADCPort::port_configure()
     adc.setComparatorPolarity(comparator_polarity);
     adc.setComparatorLatching(comparator_latching);
     adc.setComparatorQueue(comparator_queue);
-    adc.enableConversionReadyPin();
+    if (adc.enableConversionReadyPin() != ADS1115::Status::Ok) {
+        #if ADC_PORT_DEBUB
+            Serial.println("[ADC] RDY configuration failed");
+        #endif
+        return status;
+    }
 
     const ADS1115::Status config_status = adc.uploadConfig();
     if (config_status != ADS1115::Status::Ok) {
@@ -128,11 +133,48 @@ ADC_PORT_Status ADCPort::port_configure()
     status = ADC_PORT_Status::ADC_PORT_OK;
 #if ADC_PORT_DEBUB
     Serial.println("[ADC Port] ADS1115 configuration applied:");
-    Serial.println("[ADC Port] MUX=P0_GND, PGA=FSR_4_096V");
+    Serial.println("[ADC Port] MUX=P0_GND, PGA=FSR_2_048V");
     Serial.println("[ADC Port] Mode=SingleShot, data rate=SPS_860");
     Serial.println("[ADC Port] Comparator=Traditional, ActiveLow, NonLatching, disabled");
 #endif
     return status;
+}
+
+/** @brief Выбирает диапазон и запускает одно преобразование.
+ * @param channel Индекс входа. @param range Диапазон в В.
+ * @return Статус конфигурации. */
+ADC_PORT_Status ADCPort::start_sample(uint8_t channel, float range)
+{
+    if (channel < ADC_PORT_CHANNEL_COUNT &&
+        (range == 4.096f || range == 2.048f || range == 1.024f)) {
+        adc.setPga(range == 4.096f ? ADS1115::Pga::FSR_4_096V :
+                   range == 2.048f ? ADS1115::Pga::FSR_2_048V : ADS1115::Pga::FSR_1_024V);
+        adc.setAdcMode(ADS1115::AdcMode::SingleShot);
+        if (adc.startSingleShotConversion(channel) == ADS1115::Status::Ok) {
+            return ADC_PORT_Status::ADC_PORT_OK;
+        }
+    }
+    #if ADC_PORT_DEBUB
+        Serial.println("[ADC] Conversion start failed");
+    #endif
+    return ADC_PORT_Status::ADC_PORT_ERROR;
+}
+
+/** @brief Проверяет бит OS и читает только завершённое преобразование.
+ * @param sample Знаковый отсчёт при успехе.
+ * @return Готовность, занятость или ошибка шины. */
+ADC_PORT_Status ADCPort::poll_sample(int16_t& sample)
+{
+    // В установленной библиотеке isConversionReady возвращает true при OS=0 (занят).
+    bool busy = false;
+    if (adc.isConversionReady(busy) != ADS1115::Status::Ok) {
+        return ADC_PORT_Status::ADC_PORT_ERROR;
+    }
+    if (busy) {
+        return ADC_PORT_Status::ADC_PORT_BUSY;
+    }
+    return adc.readConversion(sample) == ADS1115::Status::Ok ?
+           ADC_PORT_Status::ADC_PORT_OK : ADC_PORT_Status::ADC_PORT_ERROR;
 }
 
 /** @brief Запускает одиночное преобразование на выбранном канале АЦП. */

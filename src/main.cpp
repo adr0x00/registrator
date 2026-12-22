@@ -1,3 +1,8 @@
+/* 
+ * При включенном BLE просадки по 400мВ во время переадчи, +3.3V / GND  
+ * 250 mA = 60-70 mV
+ * 
+ */
 #include <Arduino.h>
 #include "app.h"
 #include "portable/adc_port.h"
@@ -7,7 +12,7 @@
 #include "network/ble/ble_protocol.h"
 
 #define LED_PIN 2
-#define ALRD_IT_PIN 4   // D4
+#define ADC_RDY_PIN 4
 #define JOURNAL_LOG   "JOURNAL LOG: IA: 1.23A, IB: 1.32A, IC: 1.25A: START WORK MODE"
 
 Registrator reg;
@@ -18,10 +23,15 @@ BLEProtocol ble_protocol(ble.frame_queue(), ble.outgoing_frame_queue());
 BleDeviceState ble_state;
 const float current = 3.0f;
 
-void IRAM_ATTR conversionReadyISR()
+/** @brief Отмечает готовность преобразования. Чтение выполняет cs.task().
+ * @return Нет возвращаемого значения. */
+void IRAM_ATTR conversion_ready_isr()
 {
   cs.data_ready = true;
 }
+
+// Прежний счётчик ISR:
+// ++cs.ready_count;
 
 // Функция сканирования шины I2C
 void scan_i2c(TwoWire &bus = Wire)
@@ -64,15 +74,14 @@ void setup()
 
   adc.port_init();
   adc.port_configure();
+  pinMode(ADC_RDY_PIN, INPUT_PULLUP);
+  attachInterrupt(ADC_RDY_PIN, conversion_ready_isr, FALLING);
 
-  pinMode(ALRD_IT_PIN, INPUT_PULLUP);
-  attachInterrupt(ALRD_IT_PIN, conversionReadyISR, FALLING);
-
-  ble.init();
-  ble.create_service();
-  ble.create_characteristics();
-  ble.start_service();
-  ble.start_advertising();
+  // ble.init();
+  // ble.create_service();
+  // ble.create_characteristics();
+  // ble.start_service();
+  // ble.start_advertising();
 }
 
 void loop()
@@ -82,27 +91,23 @@ void loop()
   // reg.loop(); 
 
   cs.task();
-  ble_protocol.task();
-  ble.task();
+  // ble_protocol.task();
+  // ble.task();
 
-  static uint32_t last_millis_update = 0;
-  const uint32_t now_ms = millis();
-  if (now_ms - last_millis_update >= 1000U) {
-    last_millis_update = now_ms;
-    ble.update_millis();
-  }
+  // static uint32_t last_millis_update = 0;
+  // const uint32_t now_ms = millis();
+  // if (now_ms - last_millis_update >= 1000U) {
+  //   last_millis_update = now_ms;
+  //   ble.update_millis();
+  // }
 
-  static uint32_t last_ble_state_update = 0;
-  if (now_ms - last_ble_state_update >= 500U) {
-    last_ble_state_update = now_ms;
-    const CurrentMeasurement& measurement = cs.measurement();
-    if (measurement.valid) {
-      ble_state.adc_channel_1_voltage = measurement.channel_1_voltage;
-      ble_state.adc_channel_2_voltage = measurement.channel_2_voltage;
-      ble_state.adc_channel_3_voltage = measurement.channel_3_voltage;
-      ble_state.adc_channel_4_voltage = measurement.channel_4_voltage;
-      ble_state.supply_voltage = measurement.channel_1_voltage;
-    }
-    ble.update_state(ble_state);
-  }
+  // static uint32_t last_ble_state_update = 0;
+  // if (now_ms - last_ble_state_update >= 500U) {
+  //   last_ble_state_update = now_ms;
+  //   const CurrentMeasurement& measurement = cs.measurement();
+  //   if (measurement.valid) {
+  //     ble_state.adc_channel_4_voltage = measurement.voltage[3];
+  //   }
+  //   ble.update_state(ble_state);
+  // }
 }
