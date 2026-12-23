@@ -9,7 +9,6 @@
 #include "ble.h"
 #include "config.h"
 
-#define LED_PIN 2
 #define DEVICE_NAME "REGISTRATOR"
 #define BLE_ADVERTISING_MIN_INTERVAL 160
 #define BLE_ADVERTISING_MAX_INTERVAL 240
@@ -28,25 +27,43 @@
 #define BLE_SERIAL_NUMBER_CHARACTERISTIC_UUID "8f9b0004-4019-4554-892a-3c3aff338e1c"
 #define BLE_PROTOCOL_VERSION_CHARACTERISTIC_UUID "8f9b0005-4019-4554-892a-3c3aff338e1c"
 
+/** @brief Передаёт изменения связи в основной цикл через очередь FreeRTOS. */
 class BLE::ServerCallbacks final : public NimBLEServerCallbacks {
 public:
+    /** @brief Связывает обработчики с транспортом. @param owner Владелец очереди. */
+    explicit ServerCallbacks(BLE& owner) : owner_(owner) {}
+
+    /** @brief Фиксирует подключение. @param info Данные соединения. */
     void onConnect(NimBLEServer*, NimBLEConnInfo& info) override {
-        digitalWrite(LED_PIN, HIGH);
-
-        #if BLE_SERIAL
-            Serial.printf("[BLE] Connected: %s\n", info.getAddress().toString().c_str());
-        #endif
+        push({true, info.getConnHandle(), static_cast<uint32_t>(millis()), 0});
     }
 
-    void onDisconnect(NimBLEServer*, NimBLEConnInfo&, int reason) override {
-        digitalWrite(LED_PIN, LOW);
-
-        #if BLE_SERIAL
-            Serial.printf("[BLE] Disconnected, reason=0x%02X (%d)\n", reason, reason);
-            Serial.println("[BLE] Advertising will restart automatically.");
-        #endif
+    /** @brief Фиксирует разрыв. @param info Соединение. @param reason Причина. */
+    void onDisconnect(NimBLEServer*, NimBLEConnInfo& info, int reason) override {
+        uint16_t handle = info.getConnHandle();
+        owner_.subscriber_.compare_exchange_strong(handle, BLE_HS_CONN_HANDLE_NONE);
+        push({false, info.getConnHandle(), static_cast<uint32_t>(millis()), reason});
     }
+
+private:
+    /** @brief Отправляет копию без ожидания. @param event Изменение связи. */
+    void push(const BleConnectionEvent& event) {
+        if (xQueueSend(owner_.connections_, &event, 0) != pdTRUE) {
+            owner_.connection_overflow_ = true;
+        }
+    }
+    BLE& owner_;
 };
+
+/** @brief Получает событие из задачи NimBLE. @param event Приёмник.
+ * @return true, когда в очереди было событие. */
+bool BLE::pop_connection(BleConnectionEvent& event)
+{
+    if (connection_overflow_.exchange(false)) {
+        Serial.println("[BLE] Connection event queue overflow");
+    }
+    return connections_ && xQueueReceive(connections_, &event, 0) == pdTRUE;
+}
 
 /**
  * @brief Выводит байты, принятые от смартфона через транспортный канал.
@@ -77,15 +94,15 @@ class BLE::ChannelFromDeviceCallbacks final : public NimBLECharacteristicCallbac
 public:
     explicit ChannelFromDeviceCallbacks(BLE* ble) : ble_(ble) {}
 
-    void onSubscribe(NimBLECharacteristic*, NimBLEConnInfo&, uint16_t sub_value) override {
+    void onSubscribe(NimBLECharacteristic*, NimBLEConnInfo& info, uint16_t sub_value) override {
         if (ble_ == nullptr) {
             return;
         }
 
-        ble_->notifications_enabled_ = sub_value != 0U;
+        ble_->subscriber_ = (sub_value & 1U) ? info.getConnHandle() : BLE_HS_CONN_HANDLE_NONE;
 
         #if BLE_SERIAL
-            if (ble_->notifications_enabled_) {
+            if (sub_value & 1U) {
                 Serial.println("[BLE] Smartphone subscribed to CHANNEL_FROM_DEVICE notifications.");
             } else {
                 Serial.println("[BLE] Smartphone unsubscribed from CHANNEL_FROM_DEVICE notifications.");
@@ -117,16 +134,18 @@ BLEFrameQueue& BLE::outgoing_frame_queue() {
  * @details Кадр отправляется только после подключения и подписки смартфона.
  */
 void BLE::task() {
-    if (!notifications_enabled_ || ble_server_ == nullptr ||
+    const uint16_t handle = subscriber_.load();
+    if (handle == BLE_HS_CONN_HANDLE_NONE || ble_server_ == nullptr ||
         channel_from_device_characteristic_ == nullptr ||
         ble_server_->getConnectedCount() == 0) {
         return;
     }
 
-    BleFrame frame;
-    if (!outgoing_frame_queue_.pop(frame)) {
+    const auto* pending = outgoing_frame_queue_.front();
+    if (!pending) {
         return;
     }
+    BleFrame frame = *pending;
 
     uint8_t raw_frame[BLE_FRAME_HEADER_SIZE + BLE_FRAME_MAX_PAYLOAD_SIZE] = {};
     raw_frame[0] = frame.meta;
@@ -138,9 +157,10 @@ void BLE::task() {
         raw_frame[BLE_FRAME_HEADER_SIZE + index] = frame.payload[index];
     }
 
-    channel_from_device_characteristic_->setValue(
-        raw_frame, BLE_FRAME_HEADER_SIZE + frame.payload_length);
-    channel_from_device_characteristic_->notify();
+    // При нехватке буферов NimBLE повторяем этот же кадр на следующем проходе.
+    if (!channel_from_device_characteristic_->notify(
+            raw_frame, BLE_FRAME_HEADER_SIZE + frame.payload_length, handle)) return;
+    outgoing_frame_queue_.pop(frame);
 
     #if BLE_SERIAL
         Serial.printf("[BLE] Frame sent, operation=0x%02X, request_id=%u, length=%u\n",
@@ -158,7 +178,13 @@ void BLE::init() {
     NimBLEDevice::init(DEVICE_NAME);
     NimBLEDevice::setDeviceName(DEVICE_NAME);       /** @warning не удалять, либа не рекламирует имя пока не установить его */
     ble_server_ = NimBLEDevice::createServer();
-    ble_server_->setCallbacks(new ServerCallbacks());
+    connections_ = xQueueCreate(16, sizeof(BleConnectionEvent));
+    if (!ble_server_ || !connections_) {
+        Serial.println("[BLE] Server or connection queue unavailable");
+        ble_server_ = nullptr;
+        return;
+    }
+    ble_server_->setCallbacks(new ServerCallbacks(*this));
     ble_server_->advertiseOnDisconnect(true);
 
     #if BLE_SERIAL

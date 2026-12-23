@@ -13,6 +13,7 @@
 /* INCLUDE ---------------------------------------------------------------------------*/
 #include <cstdint>
 #include <algorithm>
+#include "journal/journal.h"
 
 /* DEFINE ----------------------------------------------------------------------------*/
 #define DEFAULT_SETTINGS_IDLE_CURRENT               1.0f    /* Ток холостого хода, А */
@@ -106,49 +107,16 @@ class AnalogInput {
         }
 
     
-        void inface_update_currents(const PhaseCurrents& c) { currents_ = c; }
-        void inface_update_power_voltage(float v)           { power_voltage_ = v; }
+        void inface_update_currents(const PhaseCurrents& c) { currents_ = c; new_currents_ = true; }
+        void inface_update_power_voltage(float v)           { power_voltage_ = v; new_voltage_ = true; }
 
     private:
+        friend class Registrator;
+        bool new_currents_ = false;
+        bool new_voltage_ = false;
         PhaseCurrents currents_{};       /**< ток по 3 фазам */
         float power_voltage_ = 0.0f;     /**< напряжение питания, В */
 };
-
-/** @brief Класс событий, фиксация, логика обнаружения */
-
-class Events { 
-    
-    public: 
-        /** @brief Список фиксируемых события */
-        enum class List {
-            UNKNOWN = 0,               // Неизвестное событие / значение по умолчанию
-
-            // Рабочий цикл
-            WORK_CYCLE_START,          // Фиксация начала рабочего цикла
-            WORK_CYCLE_CURRENT_SAMPLE, // Фиксация колебаний тока внутри рабочего цикла
-            WORK_CYCLE_END,            // Фиксация конца рабочего цикла
-
-            // Питание и батарея
-            MAINS_CONNECTED,           // Подключение к внешней сети 400V / 220V
-            MAINS_DISCONNECTED,        // Отключение от внешней сети 400V / 220V
-            LOW_BACKUP_BATTERY,        // Низкий заряд резервного источника (батареи)
-
-            // Связь и безопасность
-            BLE_SESSION_START,         // Начало сеанса связи (подключение смартфона)
-            BLE_SESSION_END,           // Окончание сеанса связи (отключение смартфона)
-            SETTINGS_CHANGED,          // Изменение настроек прибора
-            LOG_ERASE_ATTEMPT,         // Попытка стирания журнала
-            OVERLOAD,                  // Перегрузка по току/мощности (> 20А)
-            DEVICE_LEFT_NETWORK,       // Устройство покинуло сеть (пропало с объекта)
-            TAMPER_DETECTED,           // Вскрытие корпуса
-
-            COUNT                      // Служебное поле: общее количество событий
-        };
-        
-        /** @brief Интерфейс журанала  */
-        void log(List event, const PhaseCurrents* currents = nullptr);
-
-}; 
 
 /** @brief Источник времени и отсчёт интервалов (в миллисекундах) */
 
@@ -211,6 +179,7 @@ class TonTimer {
 
 /* PUBLIC FUNCTIONS ------------------------------------------------------------------*/
 
+/** @brief Регистратор принимает измерения и сохраняет события в журнале. */
 class Registrator {
     public:
 
@@ -218,7 +187,7 @@ class Registrator {
         Timebase time;
         AnalogInput analog;
         RegSettings settings;
-        Events events;
+        Journal journal;
         Ble ble;
         
         void init();    /** @brief Инициализация приложения */
@@ -229,6 +198,21 @@ class Registrator {
         TonTimer tech_pause_timer_;
         TonTimer overload_timer_;
         TonTimer power_loss_timer_;
-        TonTimer measure_timer_;
+        /** @brief Фиксирует завершение цикла по накопленным измерениям. */
+        void finish_cycle();
+        /** @brief Ставит событие в очередь журнала. @param event Событие. */
+        void record(const JournalEvent& event);
+        bool journal_started_ = false;
+        bool journal_failed_ = false;
+        bool journal_pending_ = false;
+        bool have_voltage_ = false;
+        uint32_t disconnected_ms_ = 0;
+        uint32_t previous_ms_ = 0;
+        uint64_t active_ms_ = 0;
+        double square_ms_ = 0;
+        double energy_wh_ = 0;
+        float previous_a_ = 0;
+        float peak_a_ = 0;
+        float overload_peak_a_ = 0;
         bool is_power_lost_ = false;
 };

@@ -9,9 +9,18 @@
 
 #include <Arduino.h>
 #include <NimBLEDevice.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+#include <atomic>
 #include "ble_queue.h"
 
-#define BLE_SERIAL 0
+/** @brief Изменение физического соединения в момент вызова NimBLE. */
+struct BleConnectionEvent {
+    bool connected;
+    uint16_t handle;
+    uint32_t time_ms;
+    int reason;
+};
 
 /**
  * @brief Текущие динамические данные регистратора для передачи по BLE.
@@ -29,6 +38,9 @@ struct BleDeviceState {
  */
 class BLE {
 public:
+    /** @brief Извлекает событие связи без ожидания подписки.
+     * @param event Приёмник. @return true при получении события. */
+    bool pop_connection(BleConnectionEvent& event);
     /** @brief Инициализирует BLE-стек и создает GATT-сервер. */
     void init();
     /** @brief Создает основной GATT-сервис регистратора. */
@@ -80,6 +92,8 @@ private:
     NimBLECharacteristic* create_serial_number_characteristic();
     NimBLECharacteristic* create_protocol_version_characteristic();
 
+    QueueHandle_t connections_ = nullptr;
+    std::atomic<bool> connection_overflow_{false};
     NimBLEServer* ble_server_ = nullptr;
     NimBLEService* ble_service_ = nullptr;
     NimBLECharacteristic* channel_to_device_characteristic_ = nullptr;
@@ -97,5 +111,5 @@ private:
     NimBLECharacteristic* protocol_version_characteristic_ = nullptr;
     BLEFrameQueue frame_queue_;
     BLEFrameQueue outgoing_frame_queue_;
-    bool notifications_enabled_ = false;
+    std::atomic<uint16_t> subscriber_{BLE_HS_CONN_HANDLE_NONE};
 };
