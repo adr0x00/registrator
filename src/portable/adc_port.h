@@ -36,6 +36,14 @@ struct adc_group_t {
 /** @brief Абстрактный класс АЦП */
 class ADCPort {
     public:
+        /** @brief Запускает одно преобразование.
+         * @param channel Номер входа от нуля. @param range Диапазон в В.
+         * @return Статус запуска. */
+        ADC_PORT_Status start_sample(uint8_t channel, float range);
+        /** @brief Проверяет готовность без ожидания.
+         * @param sample Отсчёт при успехе.
+         * @return Готовность, занятость или ошибка шины. */
+        ADC_PORT_Status poll_sample(int16_t& sample);
         /** @brief Инициализирует i2c / spi / и конкретный АЦП. */
         ADC_PORT_Status port_init();
         

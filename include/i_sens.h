@@ -11,58 +11,68 @@
 #include <stdint.h>
 #include <Arduino.h>
 #include "portable/adc_port.h"
-#define N_CNT 17 
-/* INCLUDE ---------------------------------------------------------------------------*/
-/* DEFINE ----------------------------------------------------------------------------*/
-/* MACRO -----------------------------------------------------------------------------*/
-/* TYPEDEF ---------------------------------------------------------------------------*/
-/* PROTOTYPE FUNCTIONS ---------------------------------------------------------------*/
-/* VARIABLE --------------------------------------------------------------------------*/
-/* PRIVATE FUNCTIONS -----------------------------------------------------------------*/
-/* PUBLIC FUNCTIONS ------------------------------------------------------------------*/
 
-enum class cs_state_t : uint8_t { 
-    SAMPLING,       /* */
-    AVERAGING,      /* */
-    SAVE_RESULT     /* */
+/** @brief Параметры одного входа. Диапазон в В, чувствительность в А/В. */
+struct CsChannelSettings {
+    float pga_range = 2.048f;
+    float g_amp = 1.0f; 
+    float k_calib = 9.0f;
+    float k_sens = 10.0f;
 };
 
-/** @brief Значения настроек измерения */
-struct cs_settings_t {
+enum class CsStatus : uint8_t { Ok, NotReady, InvalidArgument, AdcError, Clipped };
 
-};
-
-/**
- * @brief Последний полный снимок напряжений всех каналов АЦП.
- */
+/** @brief Снимок входных напряжений для существующей телеметрии BLE. */
 struct CurrentMeasurement {
-    float channel_1_voltage = 0.0f;
-    float channel_2_voltage = 0.0f;
-    float channel_3_voltage = 0.0f;
-    float channel_4_voltage = 0.0f;
+    /** @brief Восстанавливает питание до делителя по паре 5 В → 3,3 В.
+     * @return Напряжение питания в вольтах при достоверном AIN0. */
+    float supply_voltage() const { return voltage[0] * (5.0f / 3.3f); }
+
+    float voltage[ADC_PORT_CHANNEL_COUNT]{};
+    float rms_a[ADC_PORT_CHANNEL_COUNT]{}; // Индексы AIN1…AIN3.
+    bool channel_valid[ADC_PORT_CHANNEL_COUNT]{};
     bool valid = false;
 };
 
+/** @brief Измеряет три фазных тока и постоянное напряжение на AIN0. */
 class CurrentSensor {
-    
     public:
-        int64_t s_sqr = 0;              /* Сумма квадратов */
-        uint32_t period_timer = 0;      
-        volatile bool data_ready = false;
-        bool start_conv = false;
-        bool end_meas_prd = false;
-        uint8_t n_cnt = 0;              /* Число отсчетов */
-        float sum = 0;                  /* Сумма всех отсчетов */
-
-        /** @brief Выполняет один шаг последовательного опроса ADC. */
-        void task();
-
-        /** @brief Возвращает последний полный снимок напряжений ADC. */
+        /** @brief Выбирает диапазон питания отдельно от токовых входов. */
+        CurrentSensor() { channels_[0].settings.pga_range = 4.096f; }
+        volatile bool data_ready = false; // ISR устанавливает, task сбрасывает перед запуском.
+        /** @brief Обслуживает очередное событие АЦП без ожидания.
+         * @return true после завершения обхода, включая каналы с ошибкой. */
+        bool task();
+        /** @brief Задаёт параметры канала.
+         * @param channel Индекс от нуля. @param value Настройки.
+         * @return Статус проверки. */
+        CsStatus set_settings(uint8_t channel, const CsChannelSettings& value);
+        /** @brief Читает настройки.
+         * @param channel Индекс от нуля. @param value Приёмник настроек.
+         * @return Статус чтения. */
+        CsStatus get_settings(uint8_t channel, CsChannelSettings& value) const;
+        /** @brief Читает готовый результат.
+         * @param channel Вход 1…3. @param amps Ток в А при успехе.
+         * @return Статус окна. */
+        CsStatus cs_get_mean_abs(uint8_t channel, float& amps) const;
+        /** @brief Читает телеметрию. @return Последние напряжения. */
         const CurrentMeasurement& measurement() const { return measurement_; }
 
-    private: 
-        cs_state_t state = cs_state_t::SAMPLING;
-        ADC_PORT_Channel scan_channel_ = ADC_PORT_Channel::ADC_PORT_CHANNEL_1;
+    private:
+        /** @brief Настройки и результат одного входа. */
+        struct Channel {
+            CsChannelSettings settings{};
+            CsStatus status = CsStatus::NotReady;
+            float amps = 0;
+        };
+        Channel channels_[ADC_PORT_CHANNEL_COUNT]{};
         CurrentMeasurement measurement_{};
-        
+        CurrentMeasurement scan_{}; // Публикуем весь обход после AIN0.
+        uint8_t channel_ = 3; // AIN3 → AIN2 → AIN1 → AIN0.
+        static constexpr uint16_t sample_count_ = 128;
+        int16_t samples_[sample_count_]{};
+        int32_t sum_ = 0;
+        uint16_t count_ = 0;
+        uint32_t started_ms_ = 0;
+        bool pending_ = false;
 };
