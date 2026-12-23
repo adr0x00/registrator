@@ -97,7 +97,7 @@ ADC_PORT_Status ADCPort::port_configure()
         return status;
     }
 
-    constexpr ADS1115::Mux adc_mux = ADS1115::Mux::P0_GND;
+    constexpr ADS1115::Mux adc_mux = ADS1115::Mux::P1_GND;
     constexpr ADS1115::Pga adc_pga = ADS1115::Pga::FSR_2_048V;
     constexpr ADS1115::AdcMode adc_mode = ADS1115::AdcMode::SingleShot;
     constexpr ADS1115::DataRate adc_data_rate = ADS1115::DataRate::SPS_860;
@@ -133,7 +133,7 @@ ADC_PORT_Status ADCPort::port_configure()
     status = ADC_PORT_Status::ADC_PORT_OK;
 #if ADC_PORT_DEBUB
     Serial.println("[ADC Port] ADS1115 configuration applied:");
-    Serial.println("[ADC Port] MUX=P0_GND, PGA=FSR_2_048V");
+    Serial.println("[ADC Port] MUX=P1_GND, PGA=FSR_2_048V");
     Serial.println("[ADC Port] Mode=SingleShot, data rate=SPS_860");
     Serial.println("[ADC Port] Comparator=Traditional, ActiveLow, NonLatching, disabled");
 #endif

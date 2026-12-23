@@ -1,7 +1,9 @@
 /* 
  * При включенном BLE просадки по 400мВ во время переадчи, +3.3V / GND  
  * 250 mA = 60-70 mV
- * 
+ * Проверка ТТ на дрели: до 1 А показания фазы и нейтрали близки к мультиметру.
+ * При изменении нагрузки пики тока могут попадать в разные серии, поскольку
+ * ADS1115 опрашивает каналы последовательно. Сравнивать RMS при стабильной нагрузке.
  */
 #include <Arduino.h>
 #include "app.h"
@@ -90,7 +92,17 @@ void loop()
   // reg.analog.inface_update_power_voltage(3.0f);
   // reg.loop(); 
 
-  cs.task();
+  if (cs.task()) {
+    const CurrentMeasurement& measurement = cs.measurement();
+    if (measurement.channel_valid[3] && measurement.channel_valid[2] &&
+        measurement.channel_valid[1]) {
+      reg.analog.inface_update_currents({measurement.rms_a[3], measurement.rms_a[2],
+                                         measurement.rms_a[1]});
+    }
+    if (measurement.channel_valid[0]) {
+      reg.analog.inface_update_power_voltage(measurement.supply_voltage());
+    }
+  }
   // ble_protocol.task();
   // ble.task();
 
