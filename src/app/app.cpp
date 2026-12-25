@@ -80,6 +80,24 @@ void Registrator::finish_cycle()
     overload_peak_a_ = 0;
 }
 
+/** @brief Записывает текущую нагрузку отдельным микроциклом примерно раз в секунду.
+ * Границы рабочего сеанса по-прежнему фиксируются событиями WORK_START и WORK_END.
+ * @param now_ms Текущее время в миллисекундах. @param current Текущий RMS-ток. */
+void Registrator::record_microcycle(uint32_t now_ms, float current)
+{
+    if (now_ms - microcycle_last_ms_ < 1000U) return;
+
+    JournalEvent event;
+    event.code = EventCode::Microcycles;
+    event.duration_s = (now_ms - microcycle_last_ms_) / 1000U;
+    event.duration_s = event.duration_s ? event.duration_s : 1U;
+    event.rms_ca = centiamps(current);
+    event.peak_ca = centiamps(current);
+    event.extra[0] = 1;
+    record(event);
+    microcycle_last_ms_ = now_ms;
+}
+
 /** @brief Обслуживает Flash на каждом проходе, а пороги проверяет на новых измерениях.
  * Потерю питания обрабатывает независимо от наличия достоверных токов. */
 void Registrator::loop()
@@ -138,6 +156,7 @@ void Registrator::loop()
         idle_timer_.reset();
         fsm.set_state(RegFSM::State::WORK);
         previous_ms_ = now;
+        microcycle_last_ms_ = now;
         previous_a_ = peak_a_ = current;
         active_ms_ = 0;
         square_ms_ = 0;
@@ -157,6 +176,7 @@ void Registrator::loop()
     previous_ms_ = now;
     previous_a_ = current;
     peak_a_ = std::max(peak_a_, current);
+    record_microcycle(now, current);
 
     const bool overloaded = current >= settings.overload_current_a;
     overload_peak_a_ = overloaded ? std::max(overload_peak_a_, current) : 0;

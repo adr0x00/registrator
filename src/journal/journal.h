@@ -3,6 +3,7 @@
 
 class FlashPort;
 enum class FlashStatus : uint8_t;
+using JournalTimeSetter = bool (*)(uint32_t);
 
 enum class JournalStatus : uint8_t {
     Ok, Started, Busy, NotReady, InvalidArgument, Unsupported, Unavailable, StorageError
@@ -50,6 +51,7 @@ public:
     /** @brief Подключает сменные источники памяти и времени.
      * @param storage Хранилище журнала. @param clock Источник UTC. */
     Journal(FlashPort& storage, uint32_t (*clock)());
+    Journal(FlashPort& storage, uint32_t (*clock)(), JournalTimeSetter time_setter);
     Journal(const Journal&) = delete;
     Journal& operator=(const Journal&) = delete;
 
@@ -57,6 +59,9 @@ public:
     JournalStatus init();
     /** @brief Выполняет шаг работы. @return Busy до завершения, Ok при простое или ошибка. */
     JournalStatus task();
+    /** @brief Проверяет завершение текущей операции журнала.
+     * @return true, если журнал готов принимать следующую операцию. */
+    bool ready() const;
     /** @brief Принимает копию события и фиксирует время.
      * @param event Данные события.
      * @param defer Разрешить очередь при восстановлении и стирании сектора.
@@ -65,6 +70,9 @@ public:
     /** @brief Стирает журнал и создаёт событие 0x0D.
      * @param reset_id Начать с единицы. @return Статус запуска. */
     JournalStatus clear(bool reset_id = false);
+    /** @brief Обновляет время через порт часов, скрытый от приложения.
+     * @param unix_time Новое время UTC. @return Статус операции. */
+    JournalStatus update_time(uint32_t unix_time);
     /** @brief Возвращает снимок статистики. @return Подтверждённые границы. */
     JournalStats get_stats() const { return stats_; }
     /** @brief Фиксирует границы выгрузки. @param cursor Начало архива.
@@ -93,6 +101,7 @@ private:
     JournalStatus fetch(uint32_t slot, JournalRecord& record);
     FlashPort& flash_;
     uint32_t (*clock_)();
+    JournalTimeSetter time_setter_ = nullptr;
     Step step_ = Step::Offline;
     JournalStats stats_{};
     uint32_t slots_ = 0, sector_ = 0;

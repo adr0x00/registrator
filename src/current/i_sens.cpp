@@ -17,7 +17,7 @@
 #include "i_sens.h"
 #include "portable/adc_port.h"
 #include <cmath>
-#define CS_DEBUG 0
+#define CS_DEBUG 1
 
 extern ADCPort adc;
 
@@ -33,7 +33,8 @@ CsStatus CurrentSensor::set_settings(uint8_t channel, const CsChannelSettings& v
         (value.pga_range != 4.096f && value.pga_range != 2.048f && value.pga_range != 1.024f) ||
         !std::isfinite(value.g_amp) || value.g_amp <= 0 ||
         !std::isfinite(value.k_calib) || value.k_calib <= 0 ||
-        !std::isfinite(value.k_sens) || value.k_sens <= 0) {
+        !std::isfinite(value.k_sens) || value.k_sens <= 0 ||
+        !std::isfinite(value.zero_current_cutoff_v) || value.zero_current_cutoff_v < 0) {
         #if CS_DEBUG
             Serial.println("[CS] Invalid channel settings");
         #endif
@@ -150,14 +151,12 @@ bool CurrentSensor::task()
         } else {
             // Для тока вычитаем смещение отдельно в каждой серии.
             double squares = 0;
-            float deviation = 0;
             #if CS_DEBUG
                 int16_t low = samples_[0];
                 int16_t high = samples_[0];
             #endif
             for (const int16_t code : samples_) {
                 const float ac = code - mean;
-                deviation += std::fabs(ac);
                 squares += static_cast<double>(ac) * ac;
                 #if CS_DEBUG
                     if (code < low) low = code;
@@ -166,18 +165,28 @@ bool CurrentSensor::task()
             }
             const float amps_per_volt = cfg.k_sens * cfg.k_calib / cfg.g_amp;
             const float rms_v = std::sqrt(squares / sample_count_) * lsb;
-            input.amps = deviation / sample_count_ * lsb * amps_per_volt;
             measurement_.voltage[channel_] = sample * lsb;
-            measurement_.rms_a[channel_] = rms_v * amps_per_volt;
+            bool cutoff = rms_v < cfg.zero_current_cutoff_v;
+            input.amps = 0;
+            measurement_.rms_a[channel_] = 0;
+            if (!cutoff) {
+                float deviation = 0;
+                for (const int16_t code : samples_) {
+                    deviation += std::fabs(code - mean);
+                }
+                input.amps = deviation / sample_count_ * lsb * amps_per_volt;
+                measurement_.rms_a[channel_] = rms_v * amps_per_volt;
+            }
             if (!std::isfinite(input.amps) || !std::isfinite(measurement_.rms_a[channel_])) {
                 input.status = CsStatus::InvalidArgument;
             }
             #if CS_DEBUG
                 Serial.printf("[CS] AIN%u G=%.1f K=%.4f A/V DC=%.0f mV Vpp=%.1f mV "
-                              "Vrms=%.1f mV Irms=%.2f mA mean_abs=%.2f mA\n",
+                              "Vrms=%.1f mV Irms=%.2f mA mean_abs=%.2f mA%s\n",
                               channel_, cfg.g_amp, amps_per_volt, mean * lsb * 1000.0,
                               (high - low) * lsb * 1000.0, rms_v * 1000.0,
-                              measurement_.rms_a[channel_] * 1000.0, input.amps * 1000.0);
+                              measurement_.rms_a[channel_] * 1000.0, input.amps * 1000.0,
+                              cutoff ? " [Zero-Current Cutoff]" : "");
             #endif
         }
     }

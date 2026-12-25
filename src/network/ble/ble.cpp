@@ -26,6 +26,7 @@
 #define BLE_BOARD_VERSION_CHARACTERISTIC_UUID "8f9b0003-4019-4554-892a-3c3aff338e1c"
 #define BLE_SERIAL_NUMBER_CHARACTERISTIC_UUID "8f9b0004-4019-4554-892a-3c3aff338e1c"
 #define BLE_PROTOCOL_VERSION_CHARACTERISTIC_UUID "8f9b0005-4019-4554-892a-3c3aff338e1c"
+#define BLE_TIME_SYNC_CHARACTERISTIC_UUID "8f9b0006-4019-4554-892a-3c3aff338e1c"
 
 /** @brief Передаёт изменения связи в основной цикл через очередь FreeRTOS. */
 class BLE::ServerCallbacks final : public NimBLEServerCallbacks {
@@ -35,6 +36,7 @@ public:
 
     /** @brief Фиксирует подключение. @param info Данные соединения. */
     void onConnect(NimBLEServer*, NimBLEConnInfo& info) override {
+        owner_.advertising_restart_pending_ = false;
         push({true, info.getConnHandle(), static_cast<uint32_t>(millis()), 0});
     }
 
@@ -42,6 +44,7 @@ public:
     void onDisconnect(NimBLEServer*, NimBLEConnInfo& info, int reason) override {
         uint16_t handle = info.getConnHandle();
         owner_.subscriber_.compare_exchange_strong(handle, BLE_HS_CONN_HANDLE_NONE);
+        owner_.advertising_restart_pending_ = true;
         push({false, info.getConnHandle(), static_cast<uint32_t>(millis()), reason});
     }
 
@@ -63,6 +66,24 @@ bool BLE::pop_connection(BleConnectionEvent& event)
         Serial.println("[BLE] Connection event queue overflow");
     }
     return connections_ && xQueueReceive(connections_, &event, 0) == pdTRUE;
+}
+
+/** @brief Извлекает последнее принятое время из атомарного слота.
+ * @param unix_time Приёмник. @return true при наличии запроса. */
+bool BLE::pop_time_sync(uint32_t& unix_time)
+{
+    if (!time_sync_pending_.exchange(false)) return false;
+    unix_time = pending_time_sync_.load();
+    return true;
+}
+
+/** @brief Обновляет значение характеристики после успешной синхронизации.
+ * @param unix_time Подтверждённое UNIX-время. */
+void BLE::set_time_sync_value(uint32_t unix_time)
+{
+    if (time_sync_characteristic_ != nullptr) {
+        time_sync_characteristic_->setValue(unix_time);
+    }
 }
 
 /**
@@ -114,6 +135,33 @@ private:
     BLE* ble_ = nullptr;
 };
 
+/** @brief Принимает UNIX-время и передаёт его в основной цикл без работы с RTC. */
+class BLE::TimeSyncCallbacks final : public NimBLECharacteristicCallbacks {
+public:
+    /** @brief Сохраняет входные четыре байта для обработки в loop.
+     * @param owner Владелец BLE. */
+    explicit TimeSyncCallbacks(BLE& owner) : owner_(owner) {}
+
+    /** @brief Принимает ровно один uint32_t в little-endian.
+     * @param characteristic Характеристика с данными. @param info Данные соединения. */
+    void onWrite(NimBLECharacteristic* characteristic, NimBLEConnInfo&) override {
+        if (characteristic == nullptr) return;
+        const std::string value = characteristic->getValue();
+        if (value.size() != sizeof(uint32_t)) return;
+        const auto* bytes = reinterpret_cast<const uint8_t*>(value.data());
+        const uint32_t unix_time = uint32_t(bytes[0]) |
+                                   (uint32_t(bytes[1]) << 8U) |
+                                   (uint32_t(bytes[2]) << 16U) |
+                                   (uint32_t(bytes[3]) << 24U);
+        if (!unix_time) return;
+        owner_.pending_time_sync_.store(unix_time);
+        owner_.time_sync_pending_.store(true);
+    }
+
+private:
+    BLE& owner_;
+};
+
 /** @brief Передает байты от BLE-транспорта парсеру очереди кадров. */
 void BLE::push_received_frame(const uint8_t* data, uint16_t length) {
     frame_queue_.push_raw(data, length);
@@ -134,6 +182,15 @@ BLEFrameQueue& BLE::outgoing_frame_queue() {
  * @details Кадр отправляется только после подключения и подписки смартфона.
  */
 void BLE::task() {
+    if (advertising_restart_pending_ && ble_server_ != nullptr &&
+        ble_server_->getConnectedCount() == 0) {
+        advertising_restart_pending_ = false;
+        ble_server_->startAdvertising();
+        #if BLE_SERIAL
+            Serial.println("[BLE] Advertising restarted after disconnect.");
+        #endif
+    }
+
     const uint16_t handle = subscriber_.load();
     if (handle == BLE_HS_CONN_HANDLE_NONE || ble_server_ == nullptr ||
         channel_from_device_characteristic_ == nullptr ||
@@ -349,6 +406,19 @@ NimBLECharacteristic* BLE::create_protocol_version_characteristic() {
         "Application protocol version");
 }
 
+/** @brief Создаёт характеристику записи UNIX-времени.
+ * @return Указатель на характеристику или nullptr при ошибке. */
+NimBLECharacteristic* BLE::create_time_sync_characteristic()
+{
+    if (ble_service_ == nullptr) return nullptr;
+    auto* characteristic = ble_service_->createCharacteristic(
+        BLE_TIME_SYNC_CHARACTERISTIC_UUID, NIMBLE_PROPERTY::WRITE);
+    characteristic->setCallbacks(new TimeSyncCallbacks(*this));
+    auto* descriptor = characteristic->createDescriptor("2901", NIMBLE_PROPERTY::READ, 64);
+    descriptor->setValue("Set RTC UNIX time, uint32 little-endian");
+    return characteristic;
+}
+
 /** @brief Создает тестовую характеристику времени и Device Information. */
 void BLE::create_characteristics() {
     if (ble_service_ == nullptr) {
@@ -375,6 +445,7 @@ void BLE::create_characteristics() {
     board_version_characteristic_ = create_board_version_characteristic();
     serial_number_characteristic_ = create_serial_number_characteristic();
     protocol_version_characteristic_ = create_protocol_version_characteristic();
+    time_sync_characteristic_ = create_time_sync_characteristic();
 
     #if BLE_SERIAL
         const bool created = channel_to_device_characteristic_ != nullptr &&
@@ -389,7 +460,8 @@ void BLE::create_characteristics() {
                              software_version_characteristic_ != nullptr &&
                              board_version_characteristic_ != nullptr &&
                              serial_number_characteristic_ != nullptr &&
-                             protocol_version_characteristic_ != nullptr;
+                             protocol_version_characteristic_ != nullptr &&
+                             time_sync_characteristic_ != nullptr;
         Serial.println(created
             ? "[BLE] GATT characteristics created."
             : "[BLE] Characteristic creation failed.");

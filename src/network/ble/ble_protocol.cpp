@@ -13,6 +13,7 @@ namespace {
     constexpr uint8_t SIGNATURE_OPERATION_CODE = 0x01U;
     constexpr uint8_t COMMAND_REBOOT_OPERATION_CODE = 0x10U;
     constexpr uint8_t COMMAND_ACK_OPERATION_CODE = 0x11U;
+    constexpr uint8_t COMMAND_CLEAR_JOURNAL_OPERATION_CODE = 0x12U;
     constexpr uint8_t JOURNAL_READ_OPERATION_CODE = 0x02U;
     constexpr uint8_t JOURNAL_SIZE_OPERATION_CODE = 0x03U;
     constexpr uint8_t JOURNAL_DATA_OPERATION_CODE = 0x04U;
@@ -22,6 +23,27 @@ namespace {
 
     constexpr uint8_t JOURNAL_ERROR_OPERATION_CODE = 0x08U;
     constexpr uint8_t INVALID_ARGUMENT = 2, BUSY = 3, INTERNAL_ERROR = 5;
+
+    /** @brief Преобразует внутренний статус журнала в статус протокола.
+     * @param status Статус журнала. @return Статус ответа BLE. */
+    uint8_t protocol_status(JournalStatus status)
+    {
+        switch (status) {
+            case JournalStatus::Ok:
+                return 0;
+            case JournalStatus::Unsupported:
+                return 1;
+            case JournalStatus::InvalidArgument:
+                return INVALID_ARGUMENT;
+            case JournalStatus::Busy:
+            case JournalStatus::Started:
+                return BUSY;
+            case JournalStatus::NotReady:
+                return 4;
+            default:
+                return INTERNAL_ERROR;
+        }
+    }
 
     /** @brief Записывает 32-битное число в little-endian буфер. */
     void write_uint32_le(uint8_t* data, uint32_t value) {
@@ -101,7 +123,7 @@ void BLEProtocol::task() {
                 journal_error(frame.request_id, INVALID_ARGUMENT);
                 return;
             }
-            if (journal_request_id_) {
+            if (journal_request_id_ || clear_request_id_) {
                 journal_error(frame.request_id, BUSY);
                 return;
             }
@@ -112,11 +134,30 @@ void BLEProtocol::task() {
             if (!frame.payload_length && frame.request_id == journal_request_id_) {
                 journal_request_id_ = 0;
             }
+        } else if (frame.operation_code == COMMAND_CLEAR_JOURNAL_OPERATION_CODE) {
+            if (!frame.request_id || frame.payload_length != 0U) {
+                command_ack(frame.request_id, INVALID_ARGUMENT);
+                return;
+            }
+            if (clear_request_id_ || journal_request_id_) {
+                command_ack(frame.request_id, BUSY);
+                return;
+            }
+            const auto status = journal_.clear();
+            if (status == JournalStatus::Started) {
+                clear_request_id_ = frame.request_id;
+            } else {
+                command_ack(frame.request_id, protocol_status(status));
+            }
         } else {
             #if BLE_SERIAL
                 Serial.printf("[BLE Protocol] Unknown operation: 0x%02X\n", frame.operation_code);
             #endif
         }
+    }
+    if (clear_request_id_ && journal_.ready() && !outgoing_frame_queue_.size()) {
+        command_ack(clear_request_id_, 0);
+        clear_request_id_ = 0;
     }
     if (journal_request_id_ && !outgoing_frame_queue_.size()) journal_step();
 }
@@ -124,6 +165,7 @@ void BLEProtocol::task() {
 /** @brief Удаляет остаток ответа предыдущей сессии. @return Ничего. */
 void BLEProtocol::reset_session() {
     journal_request_id_ = 0;
+    clear_request_id_ = 0;
     BleFrame discarded;
     while (outgoing_frame_queue_.pop(discarded)) {}
 }
@@ -136,6 +178,14 @@ void BLEProtocol::journal_error(uint8_t request_id, uint8_t status) {
     #endif
     const uint8_t error[] = {status, JOURNAL_ERROR_OPERATION_CODE, request_id, 0};
     outgoing_frame_queue_.push_raw(error, sizeof(error));
+}
+
+/** @brief Формирует единый ответ на команду.
+ * @param request_id Идентификатор запроса. @param status Статус выполнения. */
+void BLEProtocol::command_ack(uint8_t request_id, uint8_t status)
+{
+    const uint8_t response[] = {status, COMMAND_ACK_OPERATION_CODE, request_id, 0};
+    outgoing_frame_queue_.push_raw(response, sizeof(response));
 }
 
 /** @brief Передаёт один фрагмент архива за проход без загрузки всей Flash в ОЗУ.

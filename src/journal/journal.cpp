@@ -121,10 +121,16 @@ bool encode(const JournalEvent& event, uint32_t id, uint32_t time, JournalRecord
 } // namespace
 
 /** @brief Подключает штатные порты платы. */
-Journal::Journal() : Journal(flash_port(), rtc_now) {}
+Journal::Journal() : Journal(flash_port(), rtc_now, rtc_port_set_unix) {}
 
 /** @brief Сохраняет зависимости. @param storage Хранилище. @param clock Источник UTC. */
-Journal::Journal(FlashPort& storage, uint32_t (*clock)()) : flash_(storage), clock_(clock) {}
+Journal::Journal(FlashPort& storage, uint32_t (*clock)())
+    : Journal(storage, clock, nullptr) {}
+
+/** @brief Сохраняет зависимости журнала и порт установки времени.
+ * @param storage Хранилище. @param clock Источник UTC. @param time_setter Порт RTC. */
+Journal::Journal(FlashPort& storage, uint32_t (*clock)(), JournalTimeSetter time_setter)
+    : flash_(storage), clock_(clock), time_setter_(time_setter) {}
 
 /** @brief Останавливает журнал до повторного init при отказе носителя.
  * @param status Ответ порта. @return Статус журнала. */
@@ -226,6 +232,17 @@ Result Journal::clear(bool reset_id)
     pending_ = 1;
     step_ = Step::Clear;
     return Result::Started;
+}
+
+/** @brief Передаёт новое время в скрытый порт RTC только в состоянии покоя.
+ * @param unix_time Новое время UTC. @return Статус синхронизации. */
+Result Journal::update_time(uint32_t unix_time)
+{
+    if (!unix_time) return Result::InvalidArgument;
+    if (step_ == Step::Offline) return Result::NotReady;
+    if (step_ != Step::Idle || pending_) return Result::Busy;
+    if (!time_setter_) return Result::Unsupported;
+    return time_setter_(unix_time) ? Result::Ok : Result::InvalidArgument;
 }
 
 /** @brief Читает ячейку по внутреннему индексу.
@@ -377,6 +394,13 @@ Result Journal::task()
         #endif
     }
     return step_ == Step::Idle && !pending_ ? Result::Ok : Result::Busy;
+}
+
+/** @brief Возвращает готовность журнала после стирания и записи служебного кадра.
+ * @return true только в состоянии Idle без ожидающих записей. */
+bool Journal::ready() const
+{
+    return step_ == Step::Idle && pending_ == 0;
 }
 
 /** @brief Фиксирует длину и границы кольца без копирования данных.

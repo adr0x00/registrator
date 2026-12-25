@@ -16,8 +16,10 @@
 struct CsChannelSettings {
     float pga_range = 2.048f;
     float g_amp = 1.0f; 
-    float k_calib = 9.0f;
-    float k_sens = 10.0f;
+    float k_calib = 1.0f;
+    float k_sens = 41.7f; // Измеренный коэффициент текущего тракта по первой серии испытаний, А/В.
+    // Отсечка собственного шума на входе АЦП, 1 мВ RMS.
+    float zero_current_cutoff_v = 0.001f;
 };
 
 enum class CsStatus : uint8_t { Ok, NotReady, InvalidArgument, AdcError, Clipped };

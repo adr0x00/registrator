@@ -202,12 +202,16 @@ class Registrator {
         void finish_cycle();
         /** @brief Ставит событие в очередь журнала. @param event Событие. */
         void record(const JournalEvent& event);
+        /** @brief Записывает секундный микроцикл нагрузки.
+         * @param now_ms Текущее время. @param current Ток RMS. */
+        void record_microcycle(uint32_t now_ms, float current);
         bool journal_started_ = false;
         bool journal_failed_ = false;
         bool journal_pending_ = false;
         bool have_voltage_ = false;
         uint32_t disconnected_ms_ = 0;
         uint32_t previous_ms_ = 0;
+        uint32_t microcycle_last_ms_ = 0;
         uint64_t active_ms_ = 0;
         double square_ms_ = 0;
         double energy_wh_ = 0;

@@ -32,6 +32,7 @@ private:
     BLEFrameQueue& outgoing_frame_queue_;
     void journal_step();
     void journal_error(uint8_t request_id, uint8_t status);
+    void command_ack(uint8_t request_id, uint8_t status);
     Journal& journal_;
     JournalCursor cursor_{};
     JournalRecord record_{};
@@ -41,4 +42,5 @@ private:
     uint32_t journal_size_ = 0U;
     uint32_t journal_crc_ = UINT32_MAX;
     uint32_t processed_ = 0U;
+    uint8_t clear_request_id_ = 0U;
 };
