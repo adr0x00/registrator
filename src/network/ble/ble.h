@@ -9,9 +9,18 @@
 
 #include <Arduino.h>
 #include <NimBLEDevice.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+#include <atomic>
 #include "ble_queue.h"
 
-#define BLE_SERIAL 0
+/** @brief Изменение физического соединения в момент вызова NimBLE. */
+struct BleConnectionEvent {
+    bool connected;
+    uint16_t handle;
+    uint32_t time_ms;
+    int reason;
+};
 
 /**
  * @brief Текущие динамические данные регистратора для передачи по BLE.
@@ -29,6 +38,15 @@ struct BleDeviceState {
  */
 class BLE {
 public:
+    /** @brief Извлекает событие связи без ожидания подписки.
+     * @param event Приёмник. @return true при получении события. */
+    bool pop_connection(BleConnectionEvent& event);
+    /** @brief Извлекает запрос синхронизации времени из очереди.
+     * @param unix_time Приёмник. @return true при новом запросе. */
+    bool pop_time_sync(uint32_t& unix_time);
+    /** @brief Записывает подтверждённое время в характеристику.
+     * @param unix_time UNIX-время. */
+    void set_time_sync_value(uint32_t unix_time);
     /** @brief Инициализирует BLE-стек и создает GATT-сервер. */
     void init();
     /** @brief Создает основной GATT-сервис регистратора. */
@@ -59,6 +77,7 @@ private:
     class ServerCallbacks;
     class ChannelToDeviceCallbacks;
     class ChannelFromDeviceCallbacks;
+    class TimeSyncCallbacks;
 
     /** @brief Передает принятые байты в очередь кадров. */
     void push_received_frame(const uint8_t* data, uint16_t length);
@@ -79,7 +98,10 @@ private:
     NimBLECharacteristic* create_board_version_characteristic();
     NimBLECharacteristic* create_serial_number_characteristic();
     NimBLECharacteristic* create_protocol_version_characteristic();
+    NimBLECharacteristic* create_time_sync_characteristic();
 
+    QueueHandle_t connections_ = nullptr;
+    std::atomic<bool> connection_overflow_{false};
     NimBLEServer* ble_server_ = nullptr;
     NimBLEService* ble_service_ = nullptr;
     NimBLECharacteristic* channel_to_device_characteristic_ = nullptr;
@@ -95,7 +117,11 @@ private:
     NimBLECharacteristic* board_version_characteristic_ = nullptr;
     NimBLECharacteristic* serial_number_characteristic_ = nullptr;
     NimBLECharacteristic* protocol_version_characteristic_ = nullptr;
+    NimBLECharacteristic* time_sync_characteristic_ = nullptr;
     BLEFrameQueue frame_queue_;
     BLEFrameQueue outgoing_frame_queue_;
-    bool notifications_enabled_ = false;
+    std::atomic<uint16_t> subscriber_{BLE_HS_CONN_HANDLE_NONE};
+    std::atomic<bool> advertising_restart_pending_{false};
+    std::atomic<uint32_t> pending_time_sync_{0};
+    std::atomic<bool> time_sync_pending_{false};
 };

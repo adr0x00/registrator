@@ -11,14 +11,12 @@
 /* INCLUDE ---------------------------------------------------------------------------*/
 #include "app.h"
 #include <cmath>
-#include <chrono>
-#include <iostream>
-#include <sstream>
-#include <thread>
-#define SIM  0
-#if !SIM 
-    #include <Arduino.h>
+#include <Arduino.h>
+
+#ifndef APP_SERIAL
+    #define APP_SERIAL 1
 #endif
+
 /* TODO: Добавить if чтобы можно было конфигурировать функционал программы
  * что фиксировать а что нет. */
 
@@ -30,153 +28,169 @@
 /* PRIVATE FUNCTIONS -----------------------------------------------------------------*/
 /* PUBLIC FUNCTIONS ------------------------------------------------------------------*/
 
-void Registrator::init() {
-
-    // fsm.set_state(RegFSM::State::IDLE);
-    // power_status_ = PowerStatus::MAINS_OK;
-    // last_poll_time = get_time_ms();
-    // current_condition_since_ = 0;
-    // current_condition_latched_ = false;
-    // power_loss_since_ = 0;
-    // power_loss_pending_ = false;
-    // power_status_initialized_ = false;
-    // mains_connected_ = false;
-    // battery_low_logged_ = false;
-    // ble_advertising_ = false;
-    // ble_connected_ = false;
-}
-
-void Events::log(List event, const PhaseCurrents* currents)
+/** @brief Переводит амперы в сотые доли без переполнения поля журнала.
+ * @param amps Измеренный ток. @return Ток в сотых долях ампера. */
+static uint16_t centiamps(float amps)
 {
-    static constexpr const char* event_names[] = {
-        "UNKNOWN",
-        "WORK_CYCLE_START",
-        "WORK_CYCLE_CURRENT_SAMPLE",
-        "WORK_CYCLE_END",
-        "MAINS_CONNECTED",
-        "MAINS_DISCONNECTED",
-        "LOW_BACKUP_BATTERY",
-        "BLE_SESSION_START",
-        "BLE_SESSION_END",
-        "SETTINGS_CHANGED",
-        "LOG_ERASE_ATTEMPT",
-        "OVERLOAD",
-        "DEVICE_LEFT_NETWORK",
-        "TAMPER_DETECTED"
-    };
-
-    const uint8_t event_index = static_cast<uint8_t>(event);
-    const uint8_t event_count = static_cast<uint8_t>(List::COUNT);
-    const char* name = event_names[event_index < event_count ? event_index : 0];
-
-#if SIM
-    std::cout << name;
-
-    if (currents != nullptr) {
-        std::cout << " | I_A=" << currents->a
-                  << " A, I_B=" << currents->b
-                  << " A, I_C=" << currents->c << " A";
-    }
-
-    std::cout << '\n';
-#else
-    if (currents != nullptr) {
-        Serial.printf("%s | I_A=%.2f A, I_B=%.2f A, I_C=%.2f A\n",
-                      name, currents->a, currents->b, currents->c);
-    } else {
-        Serial.println(name);
-    }
-#endif
+    if (!std::isfinite(amps) || amps <= 0) return 0;
+    return static_cast<uint16_t>(std::lround(std::min(amps, 655.35f) * 100.0f));
 }
 
+/** @brief Запускает восстановление. При занятости памяти повторит попытку в loop. */
+void Registrator::init()
+{
+    const auto status = journal.init();
+    journal_started_ = status == JournalStatus::Started;
+    journal_failed_ = !journal_started_ && status != JournalStatus::Busy;
+    #if APP_SERIAL
+        if (journal_failed_) Serial.printf("[APP] Journal init failed (%u)\n", unsigned(status));
+        if (journal_started_) Serial.println("[APP] Journal scanning");
+    #endif
+}
 
+/** @brief Передаёт событие напрямую в очередь, включая период сканирования Flash.
+ * @param event Событие с уже рассчитанными физическими величинами. */
+void Registrator::record(const JournalEvent& event)
+{
+    const auto status = journal.write(event, true);
+    if (status == JournalStatus::Started) journal_pending_ = true;
+    #if APP_SERIAL
+        Serial.printf("[APP] event=0x%02X RMS=%.2f A peak=%.2f A duration=%lu s %s (%u)\n",
+                      unsigned(event.code), event.rms_ca / 100.0, event.peak_ca / 100.0,
+                      static_cast<unsigned long>(event.duration_s),
+                      status == JournalStatus::Started ? "queued" : "NOT SAVED", unsigned(status));
+    #else
+        (void)status;
+    #endif
+}
 
-/* 
- TODO: Возможно измерение тока это таск с своимими состояниями, 
-       и BLE с сетью тоже. надо обдумать этот момент.
-*/
-void Registrator::loop() {
+/** @brief Завершает рабочий цикл без включения технологической паузы.
+ * Среднее по времени вычисляется по квадратам действующих значений тока. */
+void Registrator::finish_cycle()
+{
+    JournalEvent event;
+    event.code = EventCode::WorkEnd;
+    event.duration_s = active_ms_ / 1000U;
+    event.rms_ca = centiamps(active_ms_ ? std::sqrt(square_ms_ / active_ms_) : peak_a_);
+    event.peak_ca = centiamps(peak_a_);
+    event.energy_wh = static_cast<uint32_t>(std::min(energy_wh_, double(UINT32_MAX)));
+    record(event);
+    tech_pause_timer_.reset();
+    overload_timer_.reset();
+    overload_peak_a_ = 0;
+}
 
-    /** @brief Проверка сети */
-    const bool raw_power_lost = analog.mains_status() == MainsStatus::MAINS_MISS;
-    
-    if (power_loss_timer_.check(raw_power_lost, 
-                                time.now(), 
-                                settings.power_loss_confirm_time_ms) && !is_power_lost_) 
-    {   
-        is_power_lost_ = true;
-        events.log(Events::List::MAINS_DISCONNECTED, nullptr);
-        fsm.set_state(RegFSM::State::DATASAVE);
-    } 
-    else if (!raw_power_lost && is_power_lost_) 
-    {
-        is_power_lost_ = false;
-        events.log(Events::List::MAINS_CONNECTED, nullptr);
-        fsm.set_state(RegFSM::State::IDLE);
+/** @brief Записывает текущую нагрузку отдельным микроциклом примерно раз в секунду.
+ * Границы рабочего сеанса по-прежнему фиксируются событиями WORK_START и WORK_END.
+ * @param now_ms Текущее время в миллисекундах. @param current Текущий RMS-ток. */
+void Registrator::record_microcycle(uint32_t now_ms, float current)
+{
+    if (now_ms - microcycle_last_ms_ < 1000U) return;
+
+    JournalEvent event;
+    event.code = EventCode::Microcycles;
+    event.duration_s = (now_ms - microcycle_last_ms_) / 1000U;
+    event.duration_s = event.duration_s ? event.duration_s : 1U;
+    event.rms_ca = centiamps(current);
+    event.peak_ca = centiamps(current);
+    event.extra[0] = 1;
+    record(event);
+    microcycle_last_ms_ = now_ms;
+}
+
+/** @brief Обслуживает Flash на каждом проходе, а пороги проверяет на новых измерениях.
+ * Потерю питания обрабатывает независимо от наличия достоверных токов. */
+void Registrator::loop()
+{
+    if (!journal_started_ && !journal_failed_) init();
+    if (journal_started_ && !journal_failed_) {
+        const auto status = journal.task();
+        if (status == JournalStatus::Ok && journal_pending_) {
+            journal_pending_ = false;
+            #if APP_SERIAL
+                const auto stats = journal.get_stats();
+                Serial.printf("[APP] Journal saved, newest=%lu count=%lu\n",
+                              static_cast<unsigned long>(stats.newest_id),
+                              static_cast<unsigned long>(stats.count));
+            #endif
+        } else if (status != JournalStatus::Ok && status != JournalStatus::Busy) {
+            journal_failed_ = true;
+            #if APP_SERIAL
+                Serial.printf("[APP] Journal stopped (%u)\n", unsigned(status));
+            #endif
+        }
     }
 
-    /** @brief Измерение тока */
-    const PhaseCurrents currents = analog.currents();
-
-    /** @brief Обработка FSM */
-    switch (fsm.get_state()) {
-       
-        case RegFSM::State::IDLE: {
-
-            bool cond = analog.currents().max() > settings.idle_current;
-            bool is_start_cycle = idle_timer_.check(cond, time.now(), settings.idle_hold_time_ms);
-        
-            if ( is_start_cycle ) 
-            {
-                idle_timer_.reset();
-                fsm.set_state(RegFSM::State::WORK);
-                events.log(Events::List::WORK_CYCLE_START, &currents);
-            }
-            break;
+    const uint32_t now = time.now();
+    const bool fresh = analog.new_currents_;
+    analog.new_currents_ = false;
+    if (analog.new_voltage_) {
+        analog.new_voltage_ = false;
+        const bool lost = analog.mains_status() == MainsStatus::MAINS_MISS;
+        const bool confirmed = power_loss_timer_.check(lost, now, settings.power_loss_confirm_time_ms);
+        if (confirmed && !is_power_lost_) {
+            if (fsm.get_state() == RegFSM::State::WORK) finish_cycle();
+            is_power_lost_ = true;
+            disconnected_ms_ = now;
+            idle_timer_.reset();
+            fsm.set_state(RegFSM::State::DATASAVE);
+            JournalEvent event;
+            event.code = EventCode::PowerOff;
+            record(event);
+        } else if (!lost && (!have_voltage_ || is_power_lost_)) {
+            JournalEvent event;
+            event.code = EventCode::PowerOn;
+            if (is_power_lost_) event.duration_s = (now - disconnected_ms_) / 1000U;
+            record(event);
+            is_power_lost_ = false;
+            fsm.set_state(RegFSM::State::IDLE);
         }
+        if (!lost || confirmed) have_voltage_ = true;
+    }
+    if (!fresh || !have_voltage_ || is_power_lost_) return;
 
-        case RegFSM::State::WORK: {
+    const float current = analog.currents().max();
+    const bool active = current > settings.idle_current;
+    if (fsm.get_state() == RegFSM::State::IDLE) {
+        if (!idle_timer_.check(active, now, settings.idle_hold_time_ms)) return;
+        idle_timer_.reset();
+        fsm.set_state(RegFSM::State::WORK);
+        previous_ms_ = now;
+        microcycle_last_ms_ = now;
+        previous_a_ = peak_a_ = current;
+        active_ms_ = 0;
+        square_ms_ = 0;
+        JournalEvent event;
+        event.code = EventCode::WorkStart;
+        event.rms_ca = centiamps(current);
+        record(event);
+    }
 
-            const float current = currents.max();
+    // До новой выборки используем предыдущее измерение. Номинальное напряжение 230 В.
+    const uint32_t elapsed = now - previous_ms_;
+    if (previous_a_ > settings.idle_current) {
+        active_ms_ += elapsed;
+        square_ms_ += double(previous_a_) * previous_a_ * elapsed;
+        energy_wh_ += 230.0 * previous_a_ * elapsed / 3600000.0;
+    }
+    previous_ms_ = now;
+    previous_a_ = current;
+    peak_a_ = std::max(peak_a_, current);
+    record_microcycle(now, current);
 
-            if (overload_timer_.check( current >= settings.overload_current_a,
-                                       time.now(),
-                                       settings.overload_duration_sec * 1000U)) 
-            {
-                events.log(Events::List::OVERLOAD, &currents);
-                overload_timer_.reset();
-            }
-
-            if (tech_pause_timer_.check( current <= settings.idle_current,
-                                         time.now(),
-                                         settings.tech_pause_time_sec * 1000U)) 
-            {
-                events.log(Events::List::WORK_CYCLE_END, &currents);
-                tech_pause_timer_.reset();
-                fsm.set_state(RegFSM::State::IDLE);
-                break;
-            }
-
-            const uint32_t sample_period_ms = settings.save_sample_per_sec > 0
-                ? std::max<uint32_t>(1U, 1000U / settings.save_sample_per_sec)
-                : 1000U;
-
-            if (measure_timer_.check(true, time.now(), sample_period_ms)) 
-            {
-                measure_timer_.reset();
-                events.log(Events::List::WORK_CYCLE_CURRENT_SAMPLE, &currents);
-            }
-
-            break;
-        }
-
-        case RegFSM::State::DATASAVE: {
-            /* Реклама, ожидаем соединения, передача данных */
-            /* Хорошо подумать над BLE интрейесом, как данные и какие структуры будут использоваться для передачи?*/
-            break;
-        }
-
-        default:
-            break;
+    const bool overloaded = current >= settings.overload_current_a;
+    overload_peak_a_ = overloaded ? std::max(overload_peak_a_, current) : 0;
+    if (overload_timer_.check(overloaded, now, settings.overload_duration_sec * 1000U)) {
+        JournalEvent event;
+        event.code = EventCode::Overload;
+        event.duration_s = settings.overload_duration_sec;
+        event.peak_ca = centiamps(overload_peak_a_);
+        record(event);
+        overload_timer_.reset();
+        overload_peak_a_ = 0;
+    }
+    if (tech_pause_timer_.check(!active, now, settings.tech_pause_time_sec * 1000U)) {
+        finish_cycle();
+        fsm.set_state(RegFSM::State::IDLE);
     }
 }

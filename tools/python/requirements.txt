@@ -1,2 +1,3 @@
 # Add runtime dependencies here.
 bleak>=0.21
+matplotlib>=3.8
