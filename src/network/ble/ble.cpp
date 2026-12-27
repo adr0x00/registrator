@@ -27,6 +27,64 @@
 #define BLE_SERIAL_NUMBER_CHARACTERISTIC_UUID "8f9b0004-4019-4554-892a-3c3aff338e1c"
 #define BLE_PROTOCOL_VERSION_CHARACTERISTIC_UUID "8f9b0005-4019-4554-892a-3c3aff338e1c"
 #define BLE_TIME_SYNC_CHARACTERISTIC_UUID "8f9b0006-4019-4554-892a-3c3aff338e1c"
+#define BLE_OBJECT_CHARACTERISTIC_UUID "8f9b0007-4019-4554-892a-3c3aff338e1c"
+#define BLE_TOOL_CHARACTERISTIC_UUID "8f9b0008-4019-4554-892a-3c3aff338e1c"
+
+/** @brief Хранит однобайтовый идентификатор; пустая запись сохраняет прежнее значение. */
+class IdentifierCallbacks final : public NimBLECharacteristicCallbacks {
+public:
+    /** @brief Проверяет размер записи без обращения к аппаратуре.
+     * @param characteristic Изменённая характеристика. @param info Соединение.
+     * @return Ничего. */
+    void onWrite(NimBLECharacteristic* characteristic, NimBLEConnInfo& info) override {
+        (void)info;
+        if (characteristic == nullptr) {
+            #if BLE_SERIAL
+                Serial.println("[BLE] Identifier characteristic is null");
+            #endif
+            return;
+        }
+        const auto value = characteristic->getValue();
+        if (value.size() == 1) {
+            value_ = static_cast<uint8_t>(value[0]);
+        } else {
+            #if BLE_SERIAL
+                Serial.println("[BLE] Identifier requires exactly one byte");
+            #endif
+            characteristic->setValue(&value_, 1);
+        }
+    }
+private:
+    uint8_t value_ = 0;
+};
+
+// Ограничение GATT задаёт максимум один байт, callback отклоняет пустую запись.
+/** @brief Создаёт идентификатор с начальным значением 0 и правами READ/WRITE.
+ * @param service Сервис. @param uuid UUID. @param description Описание.
+ * @return Характеристика или nullptr при ошибке. */
+static NimBLECharacteristic* create_identifier_characteristic(
+    NimBLEService* service, const char* uuid, const char* description) {
+    if (service == nullptr || uuid == nullptr || description == nullptr) {
+        #if BLE_SERIAL
+            Serial.println("[BLE] Invalid identifier arguments");
+        #endif
+        return nullptr;
+    }
+    auto* characteristic = service->createCharacteristic(
+        uuid, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE, 1);
+    if (characteristic == nullptr) {
+        #if BLE_SERIAL
+            Serial.println("[BLE] Identifier creation failed");
+        #endif
+        return nullptr;
+    }
+    const uint8_t initial_value = 0;
+    characteristic->setValue(&initial_value, 1);
+    characteristic->setCallbacks(new IdentifierCallbacks());
+    auto* descriptor = characteristic->createDescriptor("2901", NIMBLE_PROPERTY::READ, 64);
+    if (descriptor != nullptr) descriptor->setValue(description);
+    return characteristic;
+}
 
 /** @brief Передаёт изменения связи в основной цикл через очередь FreeRTOS. */
 class BLE::ServerCallbacks final : public NimBLEServerCallbacks {
@@ -446,6 +504,8 @@ void BLE::create_characteristics() {
     serial_number_characteristic_ = create_serial_number_characteristic();
     protocol_version_characteristic_ = create_protocol_version_characteristic();
     time_sync_characteristic_ = create_time_sync_characteristic();
+    create_identifier_characteristic(ble_service_, BLE_OBJECT_CHARACTERISTIC_UUID, "Object identifier");
+    create_identifier_characteristic(ble_service_, BLE_TOOL_CHARACTERISTIC_UUID, "Tool identifier");
 
     #if BLE_SERIAL
         const bool created = channel_to_device_characteristic_ != nullptr &&
