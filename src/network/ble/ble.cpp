@@ -30,9 +30,37 @@
 #define BLE_OBJECT_CHARACTERISTIC_UUID "8f9b0007-4019-4554-892a-3c3aff338e1c"
 #define BLE_TOOL_CHARACTERISTIC_UUID "8f9b0008-4019-4554-892a-3c3aff338e1c"
 
-/** @brief Хранит однобайтовый идентификатор; пустая запись сохраняет прежнее значение. */
+static std::atomic<uint16_t> identifier_pending[2] = {256, 256};
+static std::atomic<uint8_t> identifier_saved[2] = {0, 0};
+
+/** @brief Извлекает последний запрос без работы с NVS в BLE-задаче.
+ * @param tool Выбор инструмента. @param value Номер. @return Наличие запроса. */
+bool BLE::pop_identifier(bool tool, uint8_t& value) {
+    const uint16_t pending = identifier_pending[tool ? 1 : 0].exchange(256);
+    if (pending == 256) return false;
+    value = static_cast<uint8_t>(pending);
+    return true;
+}
+/** @brief Публикует подтверждённые номера для чтения.
+ * @param object Объект. @param tool Инструмент. @return Ничего. */
+void BLE::set_identifiers(uint8_t object, uint8_t tool) {
+    identifier_saved[0].store(object);
+    identifier_saved[1].store(tool);
+}
+
+/** @brief Передаёт идентификатор в основной цикл; чтение возвращает сохранённый номер. */
 class IdentifierCallbacks final : public NimBLECharacteristicCallbacks {
 public:
+    /** @brief Выбирает слот. @param index Индекс 0 или 1. @return Ничего. */
+    explicit IdentifierCallbacks(unsigned index) : index_(index) {}
+    /** @brief Возвращает подтверждённое значение.
+     * @param characteristic Характеристика. @param info Соединение. @return Ничего. */
+    void onRead(NimBLECharacteristic* characteristic, NimBLEConnInfo& info) override {
+        (void)info;
+        if (!characteristic) return;
+        const uint8_t value = identifier_saved[index_].load();
+        characteristic->setValue(&value, 1);
+    }
     /** @brief Проверяет размер записи без обращения к аппаратуре.
      * @param characteristic Изменённая характеристика. @param info Соединение.
      * @return Ничего. */
@@ -46,16 +74,17 @@ public:
         }
         const auto value = characteristic->getValue();
         if (value.size() == 1) {
-            value_ = static_cast<uint8_t>(value[0]);
+            identifier_pending[index_].store(static_cast<uint8_t>(value[0]));
         } else {
             #if BLE_SERIAL
                 Serial.println("[BLE] Identifier requires exactly one byte");
             #endif
-            characteristic->setValue(&value_, 1);
+            const uint8_t saved_value = identifier_saved[index_].load();
+            characteristic->setValue(&saved_value, 1);
         }
     }
 private:
-    uint8_t value_ = 0;
+    unsigned index_;
 };
 
 // Ограничение GATT задаёт максимум один байт, callback отклоняет пустую запись.
@@ -80,7 +109,8 @@ static NimBLECharacteristic* create_identifier_characteristic(
     }
     const uint8_t initial_value = 0;
     characteristic->setValue(&initial_value, 1);
-    characteristic->setCallbacks(new IdentifierCallbacks());
+    characteristic->setCallbacks(new IdentifierCallbacks(
+        strcmp(uuid, BLE_TOOL_CHARACTERISTIC_UUID) == 0 ? 1 : 0));
     auto* descriptor = characteristic->createDescriptor("2901", NIMBLE_PROPERTY::READ, 64);
     if (descriptor != nullptr) descriptor->setValue(description);
     return characteristic;

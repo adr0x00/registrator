@@ -42,6 +42,8 @@ enum class MainsStatus {
 
 /** @brief Значения настроек регистратора */
 struct RegSettings {
+    uint8_t object_id = 0;
+    uint8_t tool_id = 0;
     float    idle_current               = DEFAULT_SETTINGS_IDLE_CURRENT;
     uint32_t idle_hold_time_ms          = DEFAULT_SETTINGS_IDLE_HOLD_TIME_MS;
     uint32_t tech_pause_time_sec        = DEFAULT_SETTINGS_TECH_PAUSE_TIME_SEC;

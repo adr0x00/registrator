@@ -38,6 +38,12 @@ struct BleDeviceState {
  */
 class BLE {
 public:
+    /** @brief Извлекает отложенный номер из BLE.
+     * @param tool true для инструмента. @param value Номер. @return Наличие запроса. */
+    bool pop_identifier(bool tool, uint8_t& value);
+    /** @brief Публикует только сохранённые в NVS номера.
+     * @param object Номер объекта. @param tool Номер инструмента. @return Ничего. */
+    void set_identifiers(uint8_t object, uint8_t tool);
     /** @brief Извлекает событие связи без ожидания подписки.
      * @param event Приёмник. @return true при получении события. */
     bool pop_connection(BleConnectionEvent& event);

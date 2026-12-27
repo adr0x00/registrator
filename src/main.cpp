@@ -20,7 +20,7 @@
  * [] Изменение записи в флеш 
  * [] Изменение записи от приложения
  * 
- * [] Добавить Сохраненение настроек в NVS 
+ * [x] Добавить cохраненение настроек регистратора в NVS
  */
 
 #include <Arduino.h>
@@ -31,6 +31,7 @@
 #include "network/ble/ble.h"
 #include "network/ble/ble_protocol.h"
 #include "portable/rtc_port.h"
+#include "portable/settings_port.h"
 
 #define LED_PIN 2
 #define ADC_RDY_PIN 4
@@ -42,6 +43,25 @@ ADCPort adc;
 BLE ble;
 BLEProtocol ble_protocol(ble.frame_queue(), ble.outgoing_frame_queue(), reg.journal);
 BleDeviceState ble_state;
+static bool settings_available = false;
+
+// Запросы BLE сохраняются сразу; остальные настройки проверяются раз в секунду.
+/** @brief Обслуживает сохранение настроек вне BLE-колбэков.
+ * @return Ничего. */
+static void settings_task()
+{
+  RegSettings next = reg.settings;
+  bool changed = ble.pop_identifier(false, next.object_id);
+  changed = ble.pop_identifier(true, next.tool_id) || changed;
+  static uint32_t last_check = 0;
+  const uint32_t now = millis();
+  if (!changed && now - last_check < 1000U) return;
+  last_check = now;
+  if (settings_available && settings_save(next)) {
+    reg.settings = next;
+    ble.set_identifiers(next.object_id, next.tool_id);
+  }
+}
 
 /** @brief Возвращает текстовое имя статуса RTC.
  * @param status Статус порта. @return Короткое имя статуса. */
@@ -135,6 +155,8 @@ static void rtc_sync_task()
 void setup()
 {
   Serial.begin(9600);
+  settings_available = settings_load(reg.settings);
+  ble.set_identifiers(reg.settings.object_id, reg.settings.tool_id);
 
   i2c_scan();
   rtc_hardware_check();
@@ -289,6 +311,7 @@ static void journal_dump_task()
 /** @brief Передаёт только завершённые измерения. Журнал обслуживается на каждом проходе. */
 void loop()
 {
+  settings_task();
   rtc_port_task();
 
   if (cs.task()) {
