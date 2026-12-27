@@ -45,12 +45,12 @@ uint32_t get(const JournalRecord& record, unsigned offset = 0)
     return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
 }
 
-/** @brief Считает CRC32/IEEE по байтам 0…27.
- * @param record Кадр. @return Контрольная сумма. */
-uint32_t crc32(const JournalRecord& record)
+/** @brief Считает CRC32/IEEE.
+ * @param record Кадр. @param length Длина до CRC. @return Контрольная сумма. */
+uint32_t crc32(const JournalRecord& record, unsigned length = 30)
 {
     uint32_t crc = UINT32_MAX;
-    for (unsigned i = 0; i < 28; ++i) {
+    for (unsigned i = 0; i < length; ++i) {
         crc ^= record.bytes[i];
         for (unsigned bit = 0; bit < 8; ++bit) {
             crc = (crc >> 1) ^ ((crc & 1U) ? 0xEDB88320U : 0U);
@@ -72,7 +72,7 @@ bool filled(const JournalRecord& record, uint8_t value)
 /** @brief Проверяет ID и CRC. @param record Кадр. @return Достоверность записи. */
 bool valid(const JournalRecord& record)
 {
-    return get(record) != 0 && get(record) != UINT32_MAX && get(record, 28) == crc32(record);
+    return get(record) != 0 && get(record) != UINT32_MAX && get(record, 30) == crc32(record);
 }
 
 /** @brief Заполняет только поля, определённые для конкретного события в разделе 3.
@@ -115,7 +115,9 @@ bool encode(const JournalEvent& event, uint32_t id, uint32_t time, JournalRecord
             break;
         default: return false;
     }
-    put(out, 28, crc32(out));
+    out.bytes[28] = event.object_id;
+    out.bytes[29] = event.tool_id;
+    put(out, 30, crc32(out));
     return true;
 }
 } // namespace
@@ -156,14 +158,18 @@ Result Journal::init()
     status = flash_.get_info(info);
     if (status != FlashStatus::Ok) return failure(status);
     if (!info.erase_size || !info.page_size || info.erased_value != 0xFF ||
-        info.erase_size % width || info.total_size % info.erase_size ||
+        info.erase_size < width || info.total_size % info.erase_size ||
         info.total_size / info.erase_size < 2) return Result::Unsupported;
-    slots_ = info.total_size / width;
     sector_ = info.erase_size / width;
+    erase_size_ = info.erase_size;
+    total_size_ = info.total_size;
+    if (total_size_ / erase_size_ > UINT32_MAX / sector_) return Result::Unsupported;
+    slots_ = (total_size_ / erase_size_) * sector_;
+    format_offset_ = 0;
     stats_ = JournalStats{};
     front_ = pending_ = 0;
     cursor_ = oldest_ = newest_ = head_ = 0;
-    step_ = Step::Scan;
+    step_ = Step::FormatCheck;
     return Result::Started;
 }
 
@@ -172,8 +178,9 @@ Result Journal::init()
 Result Journal::scan()
 {
     JournalRecord records[8];
-    const uint32_t n = slots_ - cursor_ < 8 ? slots_ - cursor_ : 8;
-    const auto status = flash_.read(cursor_ * width, reinterpret_cast<uint8_t*>(records), n * width);
+    const uint32_t left = sector_ - cursor_ % sector_;
+    const uint32_t n = left < 8 ? left : 8;
+    const auto status = flash_.read(address(cursor_), reinterpret_cast<uint8_t*>(records), n * width);
     if (status != FlashStatus::Ok) return failure(status);
     for (uint32_t i = 0; i < n; ++i, ++cursor_) {
         const auto& r = records[i];
@@ -208,7 +215,7 @@ Result Journal::write(const JournalEvent& event, bool defer)
 {
     if (step_ == Step::Offline) return Result::NotReady;
     if (step_ == Step::Clear || pending_ == queue_size) return Result::Busy;
-    if (!defer && (step_ == Step::Scan || step_ == Step::Recover ||
+    if (!defer && (step_ == Step::FormatCheck || step_ == Step::FormatErase || step_ == Step::Scan || step_ == Step::Recover ||
                    step_ == Step::Mark || step_ == Step::Erase)) return Result::Busy;
     if (event.code == EventCode::Cleared) return Result::InvalidArgument;
     const unsigned tail = (front_ + pending_) % queue_size;
@@ -226,7 +233,7 @@ Result Journal::clear(bool reset_id)
     JournalEvent event;
     event.code = EventCode::Cleared;
     encode(event, reset_id ? 1 : next_id(stats_.newest_id), clock_(), queue_[0]);
-    const auto status = flash_.erase(0, slots_ * width);
+    const auto status = flash_.erase(0, total_size_);
     if (status != FlashStatus::Started) return failure(status);
     front_ = 0;
     pending_ = 1;
@@ -250,8 +257,15 @@ Result Journal::update_time(uint32_t unix_time)
 Result Journal::fetch(uint32_t slot, JournalRecord& record)
 {
     if (slot >= slots_) return Result::InvalidArgument;
-    const auto status = flash_.read(slot * width, record.bytes, width);
+    const auto status = flash_.read(address(slot), record.bytes, width);
     return status == FlashStatus::Ok ? Result::Ok : failure(status);
+}
+
+/** @brief Учитывает неиспользуемый хвост каждого сектора.
+ * @param slot Номер ячейки. @return Физический адрес. */
+uint64_t Journal::address(uint32_t slot) const
+{
+    return uint64_t(slot / sector_) * erase_size_ + uint64_t(slot % sector_) * width;
 }
 
 /** @brief Обрабатывает один шаг подготовки ячейки между операциями порта.
@@ -276,7 +290,7 @@ Result Journal::advance()
         // Только оборванный хвост помечаем нулями. Остальные повреждения учитываем
         // при сканировании, не меняя произвольные данные дальше по кольцу.
         if (!filled(record, 0) && cursor_ == 0 && stats_.count) {
-            const auto status = flash_.write(head_ * width, marker_.bytes, width);
+            const auto status = flash_.write(address(head_), marker_.bytes, width);
             if (status != FlashStatus::Started) return failure(status);
             step_ = Step::Mark;
         } else {
@@ -310,7 +324,7 @@ Result Journal::advance()
             (stats_.count && newest_ / sector_ == head_ / sector_)) {
             return failure(FlashStatus::VerifyError);
         }
-        const auto status = flash_.erase(head_ * width, sector_ * width);
+        const auto status = flash_.erase(address(head_), erase_size_);
         if (status != FlashStatus::Started) {
             cursor_ = retired_ = bad_ = 0;
             return failure(status);
@@ -345,9 +359,9 @@ Result Journal::advance()
         auto& frame = queue_[front_];
         if (!get(frame)) {
             put(frame, 0, next_id(stats_.newest_id));
-            put(frame, 28, crc32(frame));
+            put(frame, 30, crc32(frame));
         }
-        const auto status = flash_.write(head_ * width, frame.bytes, width);
+        const auto status = flash_.write(address(head_), frame.bytes, width);
         if (status != FlashStatus::Started) return failure(status);
         step_ = Step::Program;
     }
@@ -359,13 +373,41 @@ Result Journal::advance()
 Result Journal::task()
 {
     if (step_ == Step::Offline) return Result::NotReady;
+    // Старый архив разрешено удалить при переходе на 34 байта; очередь сохраняем.
+    if (step_ == Step::FormatCheck) {
+        for (unsigned i = 0; i < 8 && format_offset_ + 32 <= total_size_; ++i) {
+            JournalRecord old{};
+            const auto result = flash_.read(format_offset_, old.bytes, 32);
+            if (result != FlashStatus::Ok) return failure(result);
+            if (get(old) && get(old) != UINT32_MAX && get(old, 28) == crc32(old, 28)) {
+                const auto erase_status = flash_.erase(0, total_size_);
+                if (erase_status != FlashStatus::Started) return failure(erase_status);
+                step_ = Step::FormatErase;
+                #if JOURNAL_SERIAL_DEBUG
+                    Serial.println("[JOURNAL] Old format: erasing archive for 34-byte records");
+                #endif
+                return Result::Busy;
+            }
+            format_offset_ += 32;
+        }
+        if (format_offset_ + 32 > total_size_) step_ = Step::Scan;
+        return Result::Busy;
+    }
     if (step_ == Step::Scan) return scan();
     if (step_ != Step::Program && step_ != Step::Erase && step_ != Step::Mark &&
-        step_ != Step::Clear) return advance();
+        step_ != Step::Clear && step_ != Step::FormatErase) return advance();
 
     const auto status = flash_.poll();
     if (status != FlashStatus::Ok) return failure(status);
-    if (step_ == Step::Mark) {
+    if (step_ == Step::FormatErase) {
+        stats_ = JournalStats{};
+        head_ = oldest_ = newest_ = cursor_ = 0;
+        // События, принятые до и во время очистки, получат новые ID при записи.
+        step_ = Step::Idle;
+        #if JOURNAL_SERIAL_DEBUG
+            Serial.println("[JOURNAL] New format ready; saving queued events");
+        #endif
+    } else if (step_ == Step::Mark) {
         head_ = (head_ + 1) % slots_;
         ++cursor_;
         step_ = Step::Recover;

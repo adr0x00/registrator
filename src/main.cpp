@@ -17,10 +17,10 @@
  * [x] Реализовать характеритиску найстройки - обьект.
  * [x] Реализовать характеритиску найстройки - инструмент.
  * 
- * [] Изменение записи в флеш 
- * [] Изменение записи от приложения
- * 
  * [x] Добавить cохраненение настроек регистратора в NVS
+ * 
+ * [x] Изменение записи в флеш памяти.
+ * [x] Изменение записи от приложения
  */
 
 #include <Arduino.h>
@@ -209,12 +209,15 @@ static void ble_session_task()
       event.code = EventCode::SessionEnd;
       event.duration_s = (link.time_ms - started_ms) / 1000U;
     }
+    // При Busy повторяем то же событие с уже зафиксированными номерами.
+    reg.stamp_event(event);
     pending = true;
   }
   const auto status = reg.journal.write(event, true);
   if (status == JournalStatus::Busy) return;
   pending = false;
-  Serial.printf("[BLE] event=0x%02X duration=%lu s %s (%u)\n", unsigned(event.code),
+  Serial.printf("[BLE] event=0x%02X object=%u tool=%u duration=%lu s %s (%u)\n", unsigned(event.code),
+                unsigned(event.object_id), unsigned(event.tool_id),
                 static_cast<unsigned long>(event.duration_s),
                 status == JournalStatus::Started ? "queued" : "NOT SAVED", unsigned(status));
 }

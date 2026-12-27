@@ -195,6 +195,11 @@ class Registrator {
         void init();    /** @brief Инициализация приложения */
         void loop();    /** @brief Основной цикл приложения */
 
+        /** @brief Фиксирует принадлежность события по текущим настройкам приложения.
+         * @param event Создаваемое событие; при повторе записи номера сохраняются.
+         * @return Ничего. */
+        void stamp_event(JournalEvent& event) const;
+
     private:
         TonTimer idle_timer_;
         TonTimer tech_pause_timer_;

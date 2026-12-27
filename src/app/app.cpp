@@ -48,15 +48,26 @@ void Registrator::init()
     #endif
 }
 
+/** @brief Копирует номера из настроек в момент формирования события.
+ * @param event Событие. @return Ничего. */
+void Registrator::stamp_event(JournalEvent& event) const
+{
+    event.object_id = settings.object_id;
+    event.tool_id = settings.tool_id;
+}
+
 /** @brief Передаёт событие напрямую в очередь, включая период сканирования Flash.
  * @param event Событие с уже рассчитанными физическими величинами. */
 void Registrator::record(const JournalEvent& event)
 {
-    const auto status = journal.write(event, true);
+    JournalEvent snapshot = event;
+    stamp_event(snapshot);
+    const auto status = journal.write(snapshot, true);
     if (status == JournalStatus::Started) journal_pending_ = true;
     #if APP_SERIAL
-        Serial.printf("[APP] event=0x%02X RMS=%.2f A peak=%.2f A duration=%lu s %s (%u)\n",
-                      unsigned(event.code), event.rms_ca / 100.0, event.peak_ca / 100.0,
+        Serial.printf("[APP] event=0x%02X object=%u tool=%u RMS=%.2f A peak=%.2f A duration=%lu s %s (%u)\n",
+                      unsigned(event.code), unsigned(snapshot.object_id), unsigned(snapshot.tool_id),
+                      event.rms_ca / 100.0, event.peak_ca / 100.0,
                       static_cast<unsigned long>(event.duration_s),
                       status == JournalStatus::Started ? "queued" : "NOT SAVED", unsigned(status));
     #else
