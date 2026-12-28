@@ -25,9 +25,9 @@
  * [x] Добавить характеристику настройки ток холостого хода, А. Выше этого порога считается начало рабочего цикла.
  * [x] Добавить характеристику время технологической паузы, сек.
  * [x] Частота сохранения микроциклов в секунду, журнал, раз/сек.
- *  
+ * [x] Ток перегрузки инструмента, А.
+ * 
  * [] Добавить характеристику время удержания > холостого хода, мс
- * [] Ток перегрузки инструмента, А 
  * [] Поправить RTC время, добавить возможность читать значение.
  */
 
@@ -72,15 +72,19 @@ static void settings_task()
     changed = true;
   }
   uint8_t threshold = 0;
-  if (ble.pop_idle_threshold(threshold)) {
+  uint8_t amps = 0;
+  const bool update_idle = ble.pop_idle_threshold(threshold);
+  const bool update_overload = ble.pop_overload_current(amps);
+  if (update_idle || update_overload) {
     RegSettings candidate = next;
-    candidate.idle_current = threshold / 10.0f;
-    if (candidate.idle_threshold_a() < next.overload_current_a) {
+    if (update_idle) candidate.idle_current = threshold / 10.0f;
+    if (update_overload) candidate.overload_current_a = amps ? amps : DEFAULT_SETTINGS_OVERLOAD_CURRENT_A;
+    if (candidate.idle_threshold_a() <= candidate.overload_current_a) {
       next = candidate;
       changed = true;
     } else {
       #if BLE_SERIAL
-        Serial.println("[BLE] Idle threshold must be below overload current");
+        Serial.println("[BLE] Idle threshold exceeds overload current");
       #endif
     }
   }
@@ -94,6 +98,7 @@ static void settings_task()
     ble.set_idle_threshold(static_cast<uint8_t>(lroundf(next.idle_current * 10)));
     ble.set_tech_pause(next.tech_pause_time_sec);
     ble.set_microcycle_rate(next.save_sample_per_sec);
+    ble.set_overload_current(static_cast<uint8_t>(next.overload_current_a));
   }
 }
 
@@ -194,6 +199,7 @@ void setup()
   ble.set_idle_threshold(static_cast<uint8_t>(lroundf(reg.settings.idle_current * 10)));
   ble.set_tech_pause(reg.settings.tech_pause_time_sec);
   ble.set_microcycle_rate(reg.settings.save_sample_per_sec);
+  ble.set_overload_current(static_cast<uint8_t>(reg.settings.overload_current_a));
 
   i2c_scan();
   rtc_hardware_check();

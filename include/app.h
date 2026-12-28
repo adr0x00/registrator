@@ -19,7 +19,7 @@
 #define DEFAULT_SETTINGS_IDLE_CURRENT               1.0f    /* Ток холостого хода, А */
 #define DEFAULT_SETTINGS_IDLE_HOLD_TIME_MS          1000u   /* Время удержания > холостого хода, мс */
 #define DEFAULT_SETTINGS_TECH_PAUSE_TIME_SEC        5u      /* Время технологической паузы, сек */
-#define DEFAULT_SETTINGS_OVERLOAD_CURRENT_A         20.0f   /* Ток перегрузки инструмента, А */
+#define DEFAULT_SETTINGS_OVERLOAD_CURRENT_A         10.0f   /* Ток перегрузки инструмента, А */
 #define DEFAULT_SETTINGS_OVERLOAD_DURATION_SEC      5u      /* Длительность перегрузки для фиксации, сек */
 #define DEFAULT_SETTINGS_POWER_LOSS_CONFIRM_TIME_MS 5000u   /* Задержка подтверждения потери сети, мс */
 #define DEFAULT_SETTINGS_SAVE_SAMPLE_PER_SEC        10u     /* Частота сохранения микроциклов в журнал, раз/сек */

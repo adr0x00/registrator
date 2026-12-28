@@ -56,6 +56,10 @@ public:
     bool pop_microcycle_rate(uint8_t& rate);
     /** @brief Обновляет READ. @param rate Записей в секунду. @return Ничего. */
     void set_microcycle_rate(uint8_t rate);
+    /** @brief Забирает запрос порога перегрузки. @param amps Ток в А. @return Есть запрос. */
+    bool pop_overload_current(uint8_t& amps);
+    /** @brief Публикует сохранённый порог. @param amps Ток в А. @return Ничего. */
+    void set_overload_current(uint8_t amps);
     /** @brief Извлекает событие связи без ожидания подписки.
      * @param event Приёмник. @return true при получении события. */
     bool pop_connection(BleConnectionEvent& event);
