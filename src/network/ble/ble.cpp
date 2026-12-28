@@ -32,9 +32,23 @@
 
 #define BLE_IDLE_THRESHOLD_UUID "8f9b0009-4019-4554-892a-3c3aff338e1c"
 #define BLE_TECH_PAUSE_UUID "8f9b000a-4019-4554-892a-3c3aff338e1c"
-// Слоты объекта, инструмента, порога и паузы. 256 означает отсутствие запроса.
-static std::atomic<uint16_t> identifier_pending[4] = {256, 256, 256, 256};
-static std::atomic<uint8_t> identifier_saved[4] = {0, 0, 0, 0};
+#define BLE_MICROCYCLE_RATE_UUID "8f9b000b-4019-4554-892a-3c3aff338e1c"
+// Объект, инструмент, порог, пауза и частота. 256 означает отсутствие запроса.
+static std::atomic<uint16_t> identifier_pending[5] = {256, 256, 256, 256, 256};
+static std::atomic<uint8_t> identifier_saved[5] = {0, 0, 0, 0, 0};
+
+/** @brief Забирает частоту из BLE. @param rate Записей в секунду. @return Есть запрос. */
+bool BLE::pop_microcycle_rate(uint8_t& rate) {
+    const uint16_t pending = identifier_pending[4].exchange(256);
+    if (pending == 256) return false;
+    rate = static_cast<uint8_t>(pending);
+    return true;
+}
+
+/** @brief Публикует сохранённую частоту. @param rate Записей в секунду. @return Ничего. */
+void BLE::set_microcycle_rate(uint8_t rate) {
+    identifier_saved[4].store(rate);
+}
 
 /** @brief Извлекает последний запрос паузы. @param seconds Секунды. @return Есть запрос. */
 bool BLE::pop_tech_pause(uint8_t& seconds) {
@@ -80,7 +94,7 @@ void BLE::set_identifiers(uint8_t object, uint8_t tool) {
 /** @brief Передаёт идентификатор в основной цикл; чтение возвращает сохранённый номер. */
 class IdentifierCallbacks final : public NimBLECharacteristicCallbacks {
 public:
-    /** @brief Выбирает слот. @param index Индекс настройки 0..3. @return Ничего. */
+    /** @brief Выбирает слот. @param index Индекс настройки 0..4. @return Ничего. */
     explicit IdentifierCallbacks(unsigned index) : index_(index) {}
     /** @brief Возвращает подтверждённое значение.
      * @param characteristic Характеристика. @param info Соединение. @return Ничего. */
@@ -139,6 +153,7 @@ static NimBLECharacteristic* create_identifier_characteristic(
     const uint8_t initial_value = 0;
     characteristic->setValue(&initial_value, 1);
     characteristic->setCallbacks(new IdentifierCallbacks(
+        strcmp(uuid, BLE_MICROCYCLE_RATE_UUID) == 0 ? 4 :
         strcmp(uuid, BLE_TECH_PAUSE_UUID) == 0 ? 3 :
         strcmp(uuid, BLE_IDLE_THRESHOLD_UUID) == 0 ? 2 :
         strcmp(uuid, BLE_TOOL_CHARACTERISTIC_UUID) == 0 ? 1 : 0));
@@ -569,6 +584,7 @@ void BLE::create_characteristics() {
     create_identifier_characteristic(ble_service_, BLE_TOOL_CHARACTERISTIC_UUID, "Tool identifier");
     create_identifier_characteristic(ble_service_, BLE_IDLE_THRESHOLD_UUID, "Idle current threshold (0.1 A)");
     create_identifier_characteristic(ble_service_, BLE_TECH_PAUSE_UUID, "Technology pause (seconds)");
+    create_identifier_characteristic(ble_service_, BLE_MICROCYCLE_RATE_UUID, "Microcycle records per second");
 
     #if BLE_SERIAL
         const bool created = channel_to_device_characteristic_ != nullptr &&

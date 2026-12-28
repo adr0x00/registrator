@@ -23,10 +23,10 @@
  * [x] Изменение записи от приложения.
  * 
  * [x] Добавить характеристику настройки ток холостого хода, А. Выше этого порога считается начало рабочего цикла.
- * [] Добавить характеристику время технологической паузы, сек.
- * 
+ * [x] Добавить характеристику время технологической паузы, сек.
+ * [x] Частота сохранения микроциклов в секунду, журнал, раз/сек.
+ *  
  * [] Добавить характеристику время удержания > холостого хода, мс
- * [] Частота сохранения микроциклов в журнал, раз/сек
  * [] Ток перегрузки инструмента, А 
  * [] Поправить RTC время, добавить возможность читать значение.
  */
@@ -61,6 +61,11 @@ static void settings_task()
   RegSettings next = reg.settings;
   bool changed = ble.pop_identifier(false, next.object_id);
   changed = ble.pop_identifier(true, next.tool_id) || changed;
+  uint8_t rate = 0;
+  if (ble.pop_microcycle_rate(rate)) {
+    next.save_sample_per_sec = rate ? rate : DEFAULT_SETTINGS_SAVE_SAMPLE_PER_SEC;
+    changed = true;
+  }
   uint8_t pause_seconds = 0;
   if (ble.pop_tech_pause(pause_seconds)) {
     next.tech_pause_time_sec = pause_seconds;
@@ -88,6 +93,7 @@ static void settings_task()
     ble.set_identifiers(next.object_id, next.tool_id);
     ble.set_idle_threshold(static_cast<uint8_t>(lroundf(next.idle_current * 10)));
     ble.set_tech_pause(next.tech_pause_time_sec);
+    ble.set_microcycle_rate(next.save_sample_per_sec);
   }
 }
 
@@ -187,6 +193,7 @@ void setup()
   ble.set_identifiers(reg.settings.object_id, reg.settings.tool_id);
   ble.set_idle_threshold(static_cast<uint8_t>(lroundf(reg.settings.idle_current * 10)));
   ble.set_tech_pause(reg.settings.tech_pause_time_sec);
+  ble.set_microcycle_rate(reg.settings.save_sample_per_sec);
 
   i2c_scan();
   rtc_hardware_check();

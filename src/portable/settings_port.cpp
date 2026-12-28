@@ -16,7 +16,7 @@ bool valid(const RegSettings& s) {
            std::isfinite(s.overload_current_a) && s.overload_current_a > s.idle_threshold_a() &&
            s.tech_pause_time_sec <= UINT32_MAX / 1000U &&
            s.overload_duration_sec <= UINT32_MAX / 1000U &&
-           s.save_sample_per_sec > 0 && s.save_sample_per_sec <= 1000;
+           s.save_sample_per_sec > 0 && s.save_sample_per_sec <= 255;
 }
 
 /** @brief Кодирует версию и поля явно, без зависимости от выравнивания RegSettings.
@@ -80,7 +80,8 @@ bool settings_load(RegSettings& settings) {
     memcpy(&loaded.overload_current_a, &data[4], 4);
     loaded.overload_duration_sec = data[5];
     loaded.power_loss_confirm_time_ms = data[6];
-    loaded.save_sample_per_sec = data[7];
+    // Старый формат разрешал до 1000. Сохраняем остальные настройки при обновлении.
+    loaded.save_sample_per_sec = data[7] > 255 && data[7] <= 1000 ? 255 : data[7];
     loaded.object_id = data[8];
     loaded.tool_id = data[9];
     if (!valid(loaded)) {

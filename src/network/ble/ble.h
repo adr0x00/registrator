@@ -52,6 +52,10 @@ public:
     bool pop_tech_pause(uint8_t& seconds);
     /** @brief Публикует сохранённую паузу. @param seconds Секунды. @return Ничего. */
     void set_tech_pause(uint8_t seconds);
+    /** @brief Извлекает частоту. @param rate Записей в секунду. @return Есть запрос. */
+    bool pop_microcycle_rate(uint8_t& rate);
+    /** @brief Обновляет READ. @param rate Записей в секунду. @return Ничего. */
+    void set_microcycle_rate(uint8_t rate);
     /** @brief Извлекает событие связи без ожидания подписки.
      * @param event Приёмник. @return true при получении события. */
     bool pop_connection(BleConnectionEvent& event);

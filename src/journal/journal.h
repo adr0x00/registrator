@@ -78,6 +78,8 @@ public:
     JournalStatus update_time(uint32_t unix_time);
     /** @brief Возвращает снимок статистики. @return Подтверждённые границы. */
     JournalStats get_stats() const { return stats_; }
+    /** @brief Счётчик подтверждений за время работы журнала. @return Число записанных микроциклов. */
+    uint32_t saved_microcycles() const { return saved_microcycles_; }
     /** @brief Фиксирует границы выгрузки. @param cursor Начало архива.
      * @return Busy до завершения восстановления и записи. */
     JournalStatus begin_read(JournalCursor& cursor) const;
@@ -112,6 +114,7 @@ private:
     JournalTimeSetter time_setter_ = nullptr;
     Step step_ = Step::Offline;
     JournalStats stats_{};
+    uint32_t saved_microcycles_ = 0;
     uint32_t slots_ = 0, sector_ = 0;
     uint32_t oldest_ = 0, newest_ = 0, head_ = 0, cursor_ = 0;
     uint32_t retired_ = 0, bad_ = 0;

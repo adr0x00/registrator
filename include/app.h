@@ -227,6 +227,12 @@ class Registrator {
         uint32_t disconnected_ms_ = 0;
         uint32_t previous_ms_ = 0;
         uint32_t microcycle_last_ms_ = 0;
+        uint32_t microcycle_tick_ms_ = 0;
+        uint32_t microcycle_phase_ = 0;
+        bool microcycle_fresh_ = false;
+        uint32_t report_start_ms_ = 0;
+        uint32_t report_saved_base_ = 0;
+        uint32_t report_missed_ = 0;
         uint64_t active_ms_ = 0;
         double square_ms_ = 0;
         double energy_wh_ = 0;

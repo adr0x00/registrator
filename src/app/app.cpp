@@ -91,21 +91,51 @@ void Registrator::finish_cycle()
     overload_peak_a_ = 0;
 }
 
-/** @brief Записывает текущую нагрузку отдельным микроциклом примерно раз в секунду.
+/** @brief Записывает последний RMS по расписанию с накоплением дробной части периода.
  * Границы рабочего сеанса по-прежнему фиксируются событиями WORK_START и WORK_END.
  * @param now_ms Текущее время в миллисекундах. @param current Текущий RMS-ток. */
 void Registrator::record_microcycle(uint32_t now_ms, float current)
 {
-    if (now_ms - microcycle_last_ms_ < 1000U) return;
+    const uint32_t elapsed = now_ms - microcycle_tick_ms_;
+    if (!elapsed) return;
+    microcycle_tick_ms_ = now_ms;
+    microcycle_phase_ += elapsed * settings.save_sample_per_sec;
+    #if APP_SERIAL
+        // Считаем подтверждения Flash за фактическое время между отчётами.
+        const uint32_t report_ms = now_ms - report_start_ms_;
+        if (report_ms >= 1000U) {
+            const uint32_t saved = journal.saved_microcycles();
+            Serial.printf("[APP] Microcycles target=%u/s saved=%.1f/s missed=%u\n",
+                          unsigned(settings.save_sample_per_sec),
+                          (saved - report_saved_base_) * 1000.0 / report_ms,
+                          unsigned(report_missed_));
+            report_start_ms_ = now_ms;
+            report_saved_base_ = saved;
+            report_missed_ = 0;
+        }
+    #endif
+    if (microcycle_phase_ < 1000U) return;
+    #if APP_SERIAL
+        // За один проход отправляется максимум один из наступивших микроциклов.
+        report_missed_ += microcycle_phase_ / 1000U - 1U;
+    #endif
+    microcycle_phase_ %= 1000U;
 
     JournalEvent event;
     event.code = EventCode::Microcycles;
     event.duration_s = (now_ms - microcycle_last_ms_) / 1000U;
-    event.duration_s = event.duration_s ? event.duration_s : 1U;
     event.rms_ca = centiamps(current);
     event.peak_ca = centiamps(current);
-    event.extra[0] = 1;
-    record(event);
+    event.extra[0] = microcycle_fresh_ ? 1 : 0;
+    stamp_event(event);
+    // Печать каждого микроцикла при 9600 бод блокирует измерения и запись.
+    if (journal.write(event, true) != JournalStatus::Started) {
+        #if APP_SERIAL
+            ++report_missed_;
+        #endif
+        return;
+    }
+    microcycle_fresh_ = false;
     microcycle_last_ms_ = now_ms;
 }
 
@@ -158,7 +188,11 @@ void Registrator::loop()
         }
         if (!lost || confirmed) have_voltage_ = true;
     }
-    if (!fresh || !have_voltage_ || is_power_lost_) return;
+    if (!have_voltage_ || is_power_lost_) return;
+    if (!fresh) {
+        if (fsm.get_state() == RegFSM::State::WORK) record_microcycle(now, previous_a_);
+        return;
+    }
 
     const float current = analog.currents().max();
     const bool active = current > settings.idle_threshold_a();
@@ -168,6 +202,13 @@ void Registrator::loop()
         fsm.set_state(RegFSM::State::WORK);
         previous_ms_ = now;
         microcycle_last_ms_ = now;
+        microcycle_tick_ms_ = now;
+        microcycle_phase_ = 0;
+        #if APP_SERIAL
+            report_start_ms_ = now;
+            report_saved_base_ = journal.saved_microcycles();
+            report_missed_ = 0;
+        #endif
         previous_a_ = peak_a_ = current;
         active_ms_ = 0;
         square_ms_ = 0;
@@ -187,6 +228,7 @@ void Registrator::loop()
     previous_ms_ = now;
     previous_a_ = current;
     peak_a_ = std::max(peak_a_, current);
+    microcycle_fresh_ = true;
     record_microcycle(now, current);
 
     const bool overloaded = current >= settings.overload_current_a;

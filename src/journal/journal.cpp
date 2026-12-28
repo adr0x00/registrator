@@ -215,6 +215,8 @@ Result Journal::write(const JournalEvent& event, bool defer)
 {
     if (step_ == Step::Offline) return Result::NotReady;
     if (step_ == Step::Clear || pending_ == queue_size) return Result::Busy;
+    // Резерв для завершения работы и потери питания при высокой частоте.
+    if (event.code == EventCode::Microcycles && pending_ >= queue_size - 2) return Result::Busy;
     if (!defer && (step_ == Step::FormatCheck || step_ == Step::FormatErase || step_ == Step::Scan || step_ == Step::Recover ||
                    step_ == Step::Mark || step_ == Step::Erase)) return Result::Busy;
     if (event.code == EventCode::Cleared) return Result::InvalidArgument;
@@ -421,6 +423,9 @@ Result Journal::task()
         step_ = retired_ ? Step::FindOldest : Step::Ready;
     } else {
         stats_.newest_id = get(queue_[front_]);
+        if (queue_[front_].bytes[4] == static_cast<uint8_t>(EventCode::Microcycles)) {
+            ++saved_microcycles_;
+        }
         newest_ = head_;
         if (!stats_.count) {
             oldest_ = head_;
