@@ -22,13 +22,16 @@ struct JournalEvent {
     uint16_t peak_ca = 0;
     uint32_t energy_wh = 0;
     uint8_t extra[3]{};
+    // Снимок принадлежности события.
+    uint8_t object_id = 0;
+    uint8_t tool_id = 0;
 };
 
 /** @brief Кадр журнала в формате выгрузки, включая CRC32. */
 struct JournalRecord {
-    uint8_t bytes[32]{};
+    uint8_t bytes[34]{};
 };
-static_assert(sizeof(JournalRecord) == 32, "Journal record size");
+static_assert(sizeof(JournalRecord) == 34, "Journal record size");
 
 /** @brief Статистика подтверждённых записей, доступная без чтения Flash. */
 struct JournalStats {
@@ -75,6 +78,8 @@ public:
     JournalStatus update_time(uint32_t unix_time);
     /** @brief Возвращает снимок статистики. @return Подтверждённые границы. */
     JournalStats get_stats() const { return stats_; }
+    /** @brief Счётчик подтверждений за время работы журнала. @return Число записанных микроциклов. */
+    uint32_t saved_microcycles() const { return saved_microcycles_; }
     /** @brief Фиксирует границы выгрузки. @param cursor Начало архива.
      * @return Busy до завершения восстановления и записи. */
     JournalStatus begin_read(JournalCursor& cursor) const;
@@ -93,7 +98,12 @@ public:
     JournalStatus read_latest(JournalRecord* out, uint32_t capacity, uint32_t& count);
 
 private:
-    enum class Step { Offline, Scan, Recover, Mark, Idle, Inspect, Erase, FindOldest, Ready, Program, Clear };
+    enum class Step { Offline, FormatCheck, FormatErase, Scan, Recover, Mark, Idle, Inspect, Erase, FindOldest, Ready, Program, Clear };
+    /** @brief Вычисляет адрес ячейки с учётом остатка сектора.
+     * @param slot Номер ячейки. @return Адрес Flash. */
+    uint64_t address(uint32_t slot) const;
+    uint32_t erase_size_ = 0;
+    uint64_t total_size_ = 0, format_offset_ = 0;
     JournalStatus failure(FlashStatus status);
     JournalStatus scan();
     JournalStatus advance();
@@ -104,6 +114,7 @@ private:
     JournalTimeSetter time_setter_ = nullptr;
     Step step_ = Step::Offline;
     JournalStats stats_{};
+    uint32_t saved_microcycles_ = 0;
     uint32_t slots_ = 0, sector_ = 0;
     uint32_t oldest_ = 0, newest_ = 0, head_ = 0, cursor_ = 0;
     uint32_t retired_ = 0, bad_ = 0;

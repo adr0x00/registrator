@@ -16,7 +16,9 @@ DEFAULT_ADDRESS = "2AD5EDBC-3CB9-DBD5-4EBD-741601F354C0"
 CHANNEL_FROM_DEVICE_UUID = "8f9b0101-4019-4554-892a-3c3aff338e1c"
 CHANNEL_TO_DEVICE_UUID = "8f9b0100-4019-4554-892a-3c3aff338e1c"
 TIME_SYNC_CHARACTERISTIC_UUID = "8f9b0006-4019-4554-892a-3c3aff338e1c"
-RECORD = struct.Struct("<IBHIIHHIBB3sI")
+
+RECORD = struct.Struct("<IBHIIHHIBB3sBBI")
+
 EVENT_NAMES = {
     1: "WORK_START", 2: "WORK_END", 3: "POWER_OFF", 4: "POWER_ON",
     5: "CASE_OPEN", 6: "OVERLOAD", 7: "LOW_BATTERY", 10: "SESSION_START",
@@ -71,14 +73,15 @@ class JournalReceiver:
     def show_record(self, offset: int) -> bool:
         """Проверяет и выводит одну собранную запись Flash."""
         record = self.data[offset:offset + RECORD.size]
-        event_id, code, flags, utc, duration, rms, peak, energy, major, minor, extra, crc = RECORD.unpack(record)
+        event_id, code, flags, utc, duration, rms, peak, energy, major, minor, extra, object_id, tool_id, crc = RECORD.unpack(record)
         if zlib.crc32(record[:-4]) != crc:
             print(f"[JOURNAL] Invalid record CRC at offset {offset}")
             return False
         print(
             f"[JOURNAL] id={event_id} {EVENT_NAMES.get(code, 'UNKNOWN')} (0x{code:02X}) "
             f"UTC={utc} duration={duration}s RMS={rms / 100:.2f}A peak={peak / 100:.2f}A "
-            f"energy={energy}Wh flags=0x{flags:04X} version={major}.{minor} extra={extra.hex()}"
+            f"energy={energy}Wh flags=0x{flags:04X} version={major}.{minor} extra={extra.hex()} "
+            f"object={object_id} tool={tool_id}"
         )
         return True
 
@@ -96,7 +99,7 @@ class JournalReceiver:
             record = self.data[offset:offset + RECORD.size]
             if len(record) != RECORD.size or zlib.crc32(record[:-4]) != RECORD.unpack(record)[-1]:
                 continue
-            _, event_code, _, unix_time, _, rms_ca, _, _, _, _, _, _ = RECORD.unpack(record)
+            _, event_code, _, unix_time, _, rms_ca, _, _, _, _, _, _, _, _ = RECORD.unpack(record)
             if unix_time:
                 records.append((
                     datetime.fromtimestamp(unix_time, DISPLAY_TIMEZONE),

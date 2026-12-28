@@ -48,15 +48,26 @@ void Registrator::init()
     #endif
 }
 
+/** @brief Копирует номера из настроек в момент формирования события.
+ * @param event Событие. @return Ничего. */
+void Registrator::stamp_event(JournalEvent& event) const
+{
+    event.object_id = settings.object_id;
+    event.tool_id = settings.tool_id;
+}
+
 /** @brief Передаёт событие напрямую в очередь, включая период сканирования Flash.
  * @param event Событие с уже рассчитанными физическими величинами. */
 void Registrator::record(const JournalEvent& event)
 {
-    const auto status = journal.write(event, true);
+    JournalEvent snapshot = event;
+    stamp_event(snapshot);
+    const auto status = journal.write(snapshot, true);
     if (status == JournalStatus::Started) journal_pending_ = true;
     #if APP_SERIAL
-        Serial.printf("[APP] event=0x%02X RMS=%.2f A peak=%.2f A duration=%lu s %s (%u)\n",
-                      unsigned(event.code), event.rms_ca / 100.0, event.peak_ca / 100.0,
+        Serial.printf("[APP] event=0x%02X object=%u tool=%u RMS=%.2f A peak=%.2f A duration=%lu s %s (%u)\n",
+                      unsigned(event.code), unsigned(snapshot.object_id), unsigned(snapshot.tool_id),
+                      event.rms_ca / 100.0, event.peak_ca / 100.0,
                       static_cast<unsigned long>(event.duration_s),
                       status == JournalStatus::Started ? "queued" : "NOT SAVED", unsigned(status));
     #else
@@ -80,21 +91,51 @@ void Registrator::finish_cycle()
     overload_peak_a_ = 0;
 }
 
-/** @brief Записывает текущую нагрузку отдельным микроциклом примерно раз в секунду.
+/** @brief Записывает последний RMS по расписанию с накоплением дробной части периода.
  * Границы рабочего сеанса по-прежнему фиксируются событиями WORK_START и WORK_END.
  * @param now_ms Текущее время в миллисекундах. @param current Текущий RMS-ток. */
 void Registrator::record_microcycle(uint32_t now_ms, float current)
 {
-    if (now_ms - microcycle_last_ms_ < 1000U) return;
+    const uint32_t elapsed = now_ms - microcycle_tick_ms_;
+    if (!elapsed) return;
+    microcycle_tick_ms_ = now_ms;
+    microcycle_phase_ += elapsed * settings.save_sample_per_sec;
+    #if APP_SERIAL
+        // Считаем подтверждения Flash за фактическое время между отчётами.
+        const uint32_t report_ms = now_ms - report_start_ms_;
+        if (report_ms >= 1000U) {
+            const uint32_t saved = journal.saved_microcycles();
+            Serial.printf("[APP] Microcycles target=%u/s saved=%.1f/s missed=%u\n",
+                          unsigned(settings.save_sample_per_sec),
+                          (saved - report_saved_base_) * 1000.0 / report_ms,
+                          unsigned(report_missed_));
+            report_start_ms_ = now_ms;
+            report_saved_base_ = saved;
+            report_missed_ = 0;
+        }
+    #endif
+    if (microcycle_phase_ < 1000U) return;
+    #if APP_SERIAL
+        // За один проход отправляется максимум один из наступивших микроциклов.
+        report_missed_ += microcycle_phase_ / 1000U - 1U;
+    #endif
+    microcycle_phase_ %= 1000U;
 
     JournalEvent event;
     event.code = EventCode::Microcycles;
     event.duration_s = (now_ms - microcycle_last_ms_) / 1000U;
-    event.duration_s = event.duration_s ? event.duration_s : 1U;
     event.rms_ca = centiamps(current);
     event.peak_ca = centiamps(current);
-    event.extra[0] = 1;
-    record(event);
+    event.extra[0] = microcycle_fresh_ ? 1 : 0;
+    stamp_event(event);
+    // Печать каждого микроцикла при 9600 бод блокирует измерения и запись.
+    if (journal.write(event, true) != JournalStatus::Started) {
+        #if APP_SERIAL
+            ++report_missed_;
+        #endif
+        return;
+    }
+    microcycle_fresh_ = false;
     microcycle_last_ms_ = now_ms;
 }
 
@@ -147,16 +188,27 @@ void Registrator::loop()
         }
         if (!lost || confirmed) have_voltage_ = true;
     }
-    if (!fresh || !have_voltage_ || is_power_lost_) return;
+    if (!have_voltage_ || is_power_lost_) return;
+    if (!fresh) {
+        if (fsm.get_state() == RegFSM::State::WORK) record_microcycle(now, previous_a_);
+        return;
+    }
 
     const float current = analog.currents().max();
-    const bool active = current > settings.idle_current;
+    const bool active = current > settings.idle_threshold_a();
     if (fsm.get_state() == RegFSM::State::IDLE) {
         if (!idle_timer_.check(active, now, settings.idle_hold_time_ms)) return;
         idle_timer_.reset();
         fsm.set_state(RegFSM::State::WORK);
         previous_ms_ = now;
         microcycle_last_ms_ = now;
+        microcycle_tick_ms_ = now;
+        microcycle_phase_ = 0;
+        #if APP_SERIAL
+            report_start_ms_ = now;
+            report_saved_base_ = journal.saved_microcycles();
+            report_missed_ = 0;
+        #endif
         previous_a_ = peak_a_ = current;
         active_ms_ = 0;
         square_ms_ = 0;
@@ -168,7 +220,7 @@ void Registrator::loop()
 
     // До новой выборки используем предыдущее измерение. Номинальное напряжение 230 В.
     const uint32_t elapsed = now - previous_ms_;
-    if (previous_a_ > settings.idle_current) {
+    if (previous_a_ > settings.idle_threshold_a()) {
         active_ms_ += elapsed;
         square_ms_ += double(previous_a_) * previous_a_ * elapsed;
         energy_wh_ += 230.0 * previous_a_ * elapsed / 3600000.0;
@@ -176,6 +228,7 @@ void Registrator::loop()
     previous_ms_ = now;
     previous_a_ = current;
     peak_a_ = std::max(peak_a_, current);
+    microcycle_fresh_ = true;
     record_microcycle(now, current);
 
     const bool overloaded = current >= settings.overload_current_a;
@@ -189,7 +242,7 @@ void Registrator::loop()
         overload_timer_.reset();
         overload_peak_a_ = 0;
     }
-    if (tech_pause_timer_.check(!active, now, settings.tech_pause_time_sec * 1000U)) {
+    if (tech_pause_timer_.check(!active, now, settings.tech_pause_seconds() * 1000U)) {
         finish_cycle();
         fsm.set_state(RegFSM::State::IDLE);
     }

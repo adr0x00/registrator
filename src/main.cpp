@@ -1,10 +1,34 @@
-/*   Еще по работам. на сегодня пока все.
+/*
  * - Реализовать возможность настройки технологической паузы
  * - Реализовать настройку интервала микроциклов, чтобы можно было выбирать.
  * - Реализовать процент заполнения журанала, и выводить данные варнинг если больше 80, что пора забирать данные
  * - Реализовать учет часов работы инструмента, чтобы руководитлеь видел отчет за месяц / потребление за послдение дни.
  * - Добавить настройку калибровки датчика, и программную консатнату базово загружена в прошивку. Нужна возможность сброса.
  * - Добавить нормальные логи для модулей. ESP LOG с уровнями. Чтобы фиксировать что сломалось. И сразу понимать как запустилось приложение.
+ * - Добавить функцию чтобы можно было выгружать определнное количесвто файлов / последние записи.
+ * - Добавить функцию просмотра текущего времени. какое синхронизировано
+ * 
+ * [x] Добавить в документацию BLE характеристику обьект
+ * [x] Добавить в документацию BLE характеристику инстурмент
+ * 
+ * [x] Добавить в документацию фрейм журанла новое поле обьект
+ * [x] Добавить в документацию фрейм журанла новое поле инструмент
+ * 
+ * [x] Реализовать характеритиску найстройки - обьект.
+ * [x] Реализовать характеритиску найстройки - инструмент.
+ * 
+ * [x] Добавить cохраненение настроек регистратора в NVS
+ * 
+ * [x] Изменение записи в флеш памяти.
+ * [x] Изменение записи от приложения.
+ * 
+ * [x] Добавить характеристику настройки ток холостого хода, А. Выше этого порога считается начало рабочего цикла.
+ * [x] Добавить характеристику время технологической паузы, сек.
+ * [x] Частота сохранения микроциклов в секунду, журнал, раз/сек.
+ * [x] Ток перегрузки инструмента, А.
+ * 
+ * [] Добавить характеристику время удержания > холостого хода, мс
+ * [] Поправить RTC время, добавить возможность читать значение.
  */
 
 #include <Arduino.h>
@@ -15,6 +39,7 @@
 #include "network/ble/ble.h"
 #include "network/ble/ble_protocol.h"
 #include "portable/rtc_port.h"
+#include "portable/settings_port.h"
 
 #define LED_PIN 2
 #define ADC_RDY_PIN 4
@@ -26,6 +51,56 @@ ADCPort adc;
 BLE ble;
 BLEProtocol ble_protocol(ble.frame_queue(), ble.outgoing_frame_queue(), reg.journal);
 BleDeviceState ble_state;
+static bool settings_available = false;
+
+// Запросы BLE сохраняются сразу; остальные настройки проверяются раз в секунду.
+/** @brief Обслуживает сохранение настроек вне BLE-колбэков.
+ * @return Ничего. */
+static void settings_task()
+{
+  RegSettings next = reg.settings;
+  bool changed = ble.pop_identifier(false, next.object_id);
+  changed = ble.pop_identifier(true, next.tool_id) || changed;
+  uint8_t rate = 0;
+  if (ble.pop_microcycle_rate(rate)) {
+    next.save_sample_per_sec = rate ? rate : DEFAULT_SETTINGS_SAVE_SAMPLE_PER_SEC;
+    changed = true;
+  }
+  uint8_t pause_seconds = 0;
+  if (ble.pop_tech_pause(pause_seconds)) {
+    next.tech_pause_time_sec = pause_seconds;
+    changed = true;
+  }
+  uint8_t threshold = 0;
+  uint8_t amps = 0;
+  const bool update_idle = ble.pop_idle_threshold(threshold);
+  const bool update_overload = ble.pop_overload_current(amps);
+  if (update_idle || update_overload) {
+    RegSettings candidate = next;
+    if (update_idle) candidate.idle_current = threshold / 10.0f;
+    if (update_overload) candidate.overload_current_a = amps ? amps : DEFAULT_SETTINGS_OVERLOAD_CURRENT_A;
+    if (candidate.idle_threshold_a() <= candidate.overload_current_a) {
+      next = candidate;
+      changed = true;
+    } else {
+      #if BLE_SERIAL
+        Serial.println("[BLE] Idle threshold exceeds overload current");
+      #endif
+    }
+  }
+  static uint32_t last_check = 0;
+  const uint32_t now = millis();
+  if (!changed && now - last_check < 1000U) return;
+  last_check = now;
+  if (settings_available && settings_save(next)) {
+    reg.settings = next;
+    ble.set_identifiers(next.object_id, next.tool_id);
+    ble.set_idle_threshold(static_cast<uint8_t>(lroundf(next.idle_current * 10)));
+    ble.set_tech_pause(next.tech_pause_time_sec);
+    ble.set_microcycle_rate(next.save_sample_per_sec);
+    ble.set_overload_current(static_cast<uint8_t>(next.overload_current_a));
+  }
+}
 
 /** @brief Возвращает текстовое имя статуса RTC.
  * @param status Статус порта. @return Короткое имя статуса. */
@@ -119,6 +194,12 @@ static void rtc_sync_task()
 void setup()
 {
   Serial.begin(9600);
+  settings_available = settings_load(reg.settings);
+  ble.set_identifiers(reg.settings.object_id, reg.settings.tool_id);
+  ble.set_idle_threshold(static_cast<uint8_t>(lroundf(reg.settings.idle_current * 10)));
+  ble.set_tech_pause(reg.settings.tech_pause_time_sec);
+  ble.set_microcycle_rate(reg.settings.save_sample_per_sec);
+  ble.set_overload_current(static_cast<uint8_t>(reg.settings.overload_current_a));
 
   i2c_scan();
   rtc_hardware_check();
@@ -171,12 +252,15 @@ static void ble_session_task()
       event.code = EventCode::SessionEnd;
       event.duration_s = (link.time_ms - started_ms) / 1000U;
     }
+    // При Busy повторяем то же событие с уже зафиксированными номерами.
+    reg.stamp_event(event);
     pending = true;
   }
   const auto status = reg.journal.write(event, true);
   if (status == JournalStatus::Busy) return;
   pending = false;
-  Serial.printf("[BLE] event=0x%02X duration=%lu s %s (%u)\n", unsigned(event.code),
+  Serial.printf("[BLE] event=0x%02X object=%u tool=%u duration=%lu s %s (%u)\n", unsigned(event.code),
+                unsigned(event.object_id), unsigned(event.tool_id),
                 static_cast<unsigned long>(event.duration_s),
                 status == JournalStatus::Started ? "queued" : "NOT SAVED", unsigned(status));
 }
@@ -273,6 +357,7 @@ static void journal_dump_task()
 /** @brief Передаёт только завершённые измерения. Журнал обслуживается на каждом проходе. */
 void loop()
 {
+  settings_task();
   rtc_port_task();
 
   if (cs.task()) {

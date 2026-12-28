@@ -27,6 +27,155 @@
 #define BLE_SERIAL_NUMBER_CHARACTERISTIC_UUID "8f9b0004-4019-4554-892a-3c3aff338e1c"
 #define BLE_PROTOCOL_VERSION_CHARACTERISTIC_UUID "8f9b0005-4019-4554-892a-3c3aff338e1c"
 #define BLE_TIME_SYNC_CHARACTERISTIC_UUID "8f9b0006-4019-4554-892a-3c3aff338e1c"
+#define BLE_OBJECT_CHARACTERISTIC_UUID "8f9b0007-4019-4554-892a-3c3aff338e1c"
+#define BLE_TOOL_CHARACTERISTIC_UUID "8f9b0008-4019-4554-892a-3c3aff338e1c"
+
+#define BLE_IDLE_THRESHOLD_UUID "8f9b0009-4019-4554-892a-3c3aff338e1c"
+#define BLE_TECH_PAUSE_UUID "8f9b000a-4019-4554-892a-3c3aff338e1c"
+#define BLE_MICROCYCLE_RATE_UUID "8f9b000b-4019-4554-892a-3c3aff338e1c"
+#define BLE_OVERLOAD_CURRENT_UUID "8f9b000c-4019-4554-892a-3c3aff338e1c"
+// Объект, инструмент, порог, пауза, частота и перегрузка. 256 означает отсутствие запроса.
+static std::atomic<uint16_t> identifier_pending[6] = {256, 256, 256, 256, 256, 256};
+static std::atomic<uint8_t> identifier_saved[6] = {0, 0, 0, 0, 0, 0};
+
+/** @brief Извлекает последний запрос перегрузки. @param amps Ток в А. @return Есть запрос. */
+bool BLE::pop_overload_current(uint8_t& amps) {
+    const uint16_t pending = identifier_pending[5].exchange(256);
+    if (pending == 256) return false;
+    amps = static_cast<uint8_t>(pending);
+    return true;
+}
+
+/** @brief Обновляет порог для READ. @param amps Ток в А. @return Ничего. */
+void BLE::set_overload_current(uint8_t amps) {
+    identifier_saved[5].store(amps);
+}
+
+/** @brief Забирает частоту из BLE. @param rate Записей в секунду. @return Есть запрос. */
+bool BLE::pop_microcycle_rate(uint8_t& rate) {
+    const uint16_t pending = identifier_pending[4].exchange(256);
+    if (pending == 256) return false;
+    rate = static_cast<uint8_t>(pending);
+    return true;
+}
+
+/** @brief Публикует сохранённую частоту. @param rate Записей в секунду. @return Ничего. */
+void BLE::set_microcycle_rate(uint8_t rate) {
+    identifier_saved[4].store(rate);
+}
+
+/** @brief Извлекает последний запрос паузы. @param seconds Секунды. @return Есть запрос. */
+bool BLE::pop_tech_pause(uint8_t& seconds) {
+    const uint16_t pending = identifier_pending[3].exchange(256);
+    if (pending == 256) return false;
+    seconds = static_cast<uint8_t>(pending);
+    return true;
+}
+
+/** @brief Обновляет значение для READ. @param seconds Секунды. @return Ничего. */
+void BLE::set_tech_pause(uint8_t seconds) {
+    identifier_saved[3].store(seconds);
+}
+
+/** @brief Извлекает последний запрос порога. @param value Десятые ампера. @return Есть запрос. */
+bool BLE::pop_idle_threshold(uint8_t& value) {
+    const uint16_t pending = identifier_pending[2].exchange(256);
+    if (pending == 256) return false;
+    value = static_cast<uint8_t>(pending);
+    return true;
+}
+
+/** @brief Обновляет значение для READ. @param value Десятые ампера. @return Ничего. */
+void BLE::set_idle_threshold(uint8_t value) {
+    identifier_saved[2].store(value);
+}
+
+/** @brief Извлекает последний запрос без работы с NVS в BLE-задаче.
+ * @param tool Выбор инструмента. @param value Номер. @return Наличие запроса. */
+bool BLE::pop_identifier(bool tool, uint8_t& value) {
+    const uint16_t pending = identifier_pending[tool ? 1 : 0].exchange(256);
+    if (pending == 256) return false;
+    value = static_cast<uint8_t>(pending);
+    return true;
+}
+/** @brief Публикует подтверждённые номера для чтения.
+ * @param object Объект. @param tool Инструмент. @return Ничего. */
+void BLE::set_identifiers(uint8_t object, uint8_t tool) {
+    identifier_saved[0].store(object);
+    identifier_saved[1].store(tool);
+}
+
+/** @brief Передаёт идентификатор в основной цикл; чтение возвращает сохранённый номер. */
+class IdentifierCallbacks final : public NimBLECharacteristicCallbacks {
+public:
+    /** @brief Выбирает слот. @param index Индекс настройки 0..5. @return Ничего. */
+    explicit IdentifierCallbacks(unsigned index) : index_(index) {}
+    /** @brief Возвращает подтверждённое значение.
+     * @param characteristic Характеристика. @param info Соединение. @return Ничего. */
+    void onRead(NimBLECharacteristic* characteristic, NimBLEConnInfo& info) override {
+        (void)info;
+        if (!characteristic) return;
+        const uint8_t value = identifier_saved[index_].load();
+        characteristic->setValue(&value, 1);
+    }
+    /** @brief Проверяет размер записи без обращения к аппаратуре.
+     * @param characteristic Изменённая характеристика. @param info Соединение.
+     * @return Ничего. */
+    void onWrite(NimBLECharacteristic* characteristic, NimBLEConnInfo& info) override {
+        (void)info;
+        if (characteristic == nullptr) {
+            #if BLE_SERIAL
+                Serial.println("[BLE] Identifier characteristic is null");
+            #endif
+            return;
+        }
+        const auto value = characteristic->getValue();
+        if (value.size() == 1) {
+            identifier_pending[index_].store(static_cast<uint8_t>(value[0]));
+        } else {
+            #if BLE_SERIAL
+                Serial.println("[BLE] Identifier requires exactly one byte");
+            #endif
+            const uint8_t saved_value = identifier_saved[index_].load();
+            characteristic->setValue(&saved_value, 1);
+        }
+    }
+private:
+    unsigned index_;
+};
+
+// Ограничение GATT задаёт максимум один байт, callback отклоняет пустую запись.
+/** @brief Создаёт идентификатор с начальным значением 0 и правами READ/WRITE.
+ * @param service Сервис. @param uuid UUID. @param description Описание.
+ * @return Характеристика или nullptr при ошибке. */
+static NimBLECharacteristic* create_identifier_characteristic(
+    NimBLEService* service, const char* uuid, const char* description) {
+    if (service == nullptr || uuid == nullptr || description == nullptr) {
+        #if BLE_SERIAL
+            Serial.println("[BLE] Invalid identifier arguments");
+        #endif
+        return nullptr;
+    }
+    auto* characteristic = service->createCharacteristic(
+        uuid, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE, 1);
+    if (characteristic == nullptr) {
+        #if BLE_SERIAL
+            Serial.println("[BLE] Identifier creation failed");
+        #endif
+        return nullptr;
+    }
+    const uint8_t initial_value = 0;
+    characteristic->setValue(&initial_value, 1);
+    characteristic->setCallbacks(new IdentifierCallbacks(
+        strcmp(uuid, BLE_OVERLOAD_CURRENT_UUID) == 0 ? 5 :
+        strcmp(uuid, BLE_MICROCYCLE_RATE_UUID) == 0 ? 4 :
+        strcmp(uuid, BLE_TECH_PAUSE_UUID) == 0 ? 3 :
+        strcmp(uuid, BLE_IDLE_THRESHOLD_UUID) == 0 ? 2 :
+        strcmp(uuid, BLE_TOOL_CHARACTERISTIC_UUID) == 0 ? 1 : 0));
+    auto* descriptor = characteristic->createDescriptor("2901", NIMBLE_PROPERTY::READ, 64);
+    if (descriptor != nullptr) descriptor->setValue(description);
+    return characteristic;
+}
 
 /** @brief Передаёт изменения связи в основной цикл через очередь FreeRTOS. */
 class BLE::ServerCallbacks final : public NimBLEServerCallbacks {
@@ -446,6 +595,12 @@ void BLE::create_characteristics() {
     serial_number_characteristic_ = create_serial_number_characteristic();
     protocol_version_characteristic_ = create_protocol_version_characteristic();
     time_sync_characteristic_ = create_time_sync_characteristic();
+    create_identifier_characteristic(ble_service_, BLE_OBJECT_CHARACTERISTIC_UUID, "Object identifier");
+    create_identifier_characteristic(ble_service_, BLE_TOOL_CHARACTERISTIC_UUID, "Tool identifier");
+    create_identifier_characteristic(ble_service_, BLE_IDLE_THRESHOLD_UUID, "Idle current threshold (0.1 A)");
+    create_identifier_characteristic(ble_service_, BLE_TECH_PAUSE_UUID, "Technology pause (seconds)");
+    create_identifier_characteristic(ble_service_, BLE_MICROCYCLE_RATE_UUID, "Microcycle records per second");
+    create_identifier_characteristic(ble_service_, BLE_OVERLOAD_CURRENT_UUID, "Overload current (A)");
 
     #if BLE_SERIAL
         const bool created = channel_to_device_characteristic_ != nullptr &&

@@ -38,6 +38,28 @@ struct BleDeviceState {
  */
 class BLE {
 public:
+    /** @brief Извлекает отложенный номер из BLE.
+     * @param tool true для инструмента. @param value Номер. @return Наличие запроса. */
+    bool pop_identifier(bool tool, uint8_t& value);
+    /** @brief Публикует только сохранённые в NVS номера.
+     * @param object Номер объекта. @param tool Номер инструмента. @return Ничего. */
+    void set_identifiers(uint8_t object, uint8_t tool);
+    /** @brief Забирает запрос изменения порога. @param value Десятые ампера. @return Есть запрос. */
+    bool pop_idle_threshold(uint8_t& value);
+    /** @brief Публикует сохранённый порог. @param value Десятые ампера. @return Ничего. */
+    void set_idle_threshold(uint8_t value);
+    /** @brief Забирает запрос изменения паузы. @param seconds Секунды. @return Есть запрос. */
+    bool pop_tech_pause(uint8_t& seconds);
+    /** @brief Публикует сохранённую паузу. @param seconds Секунды. @return Ничего. */
+    void set_tech_pause(uint8_t seconds);
+    /** @brief Извлекает частоту. @param rate Записей в секунду. @return Есть запрос. */
+    bool pop_microcycle_rate(uint8_t& rate);
+    /** @brief Обновляет READ. @param rate Записей в секунду. @return Ничего. */
+    void set_microcycle_rate(uint8_t rate);
+    /** @brief Забирает запрос порога перегрузки. @param amps Ток в А. @return Есть запрос. */
+    bool pop_overload_current(uint8_t& amps);
+    /** @brief Публикует сохранённый порог. @param amps Ток в А. @return Ничего. */
+    void set_overload_current(uint8_t amps);
     /** @brief Извлекает событие связи без ожидания подписки.
      * @param event Приёмник. @return true при получении события. */
     bool pop_connection(BleConnectionEvent& event);
