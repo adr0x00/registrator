@@ -161,7 +161,7 @@ void Registrator::loop()
     if (!fresh || !have_voltage_ || is_power_lost_) return;
 
     const float current = analog.currents().max();
-    const bool active = current > settings.idle_current;
+    const bool active = current > settings.idle_threshold_a();
     if (fsm.get_state() == RegFSM::State::IDLE) {
         if (!idle_timer_.check(active, now, settings.idle_hold_time_ms)) return;
         idle_timer_.reset();
@@ -179,7 +179,7 @@ void Registrator::loop()
 
     // До новой выборки используем предыдущее измерение. Номинальное напряжение 230 В.
     const uint32_t elapsed = now - previous_ms_;
-    if (previous_a_ > settings.idle_current) {
+    if (previous_a_ > settings.idle_threshold_a()) {
         active_ms_ += elapsed;
         square_ms_ += double(previous_a_) * previous_a_ * elapsed;
         energy_wh_ += 230.0 * previous_a_ * elapsed / 3600000.0;
@@ -200,7 +200,7 @@ void Registrator::loop()
         overload_timer_.reset();
         overload_peak_a_ = 0;
     }
-    if (tech_pause_timer_.check(!active, now, settings.tech_pause_time_sec * 1000U)) {
+    if (tech_pause_timer_.check(!active, now, settings.tech_pause_seconds() * 1000U)) {
         finish_cycle();
         fsm.set_state(RegFSM::State::IDLE);
     }

@@ -44,6 +44,14 @@ public:
     /** @brief Публикует только сохранённые в NVS номера.
      * @param object Номер объекта. @param tool Номер инструмента. @return Ничего. */
     void set_identifiers(uint8_t object, uint8_t tool);
+    /** @brief Забирает запрос изменения порога. @param value Десятые ампера. @return Есть запрос. */
+    bool pop_idle_threshold(uint8_t& value);
+    /** @brief Публикует сохранённый порог. @param value Десятые ампера. @return Ничего. */
+    void set_idle_threshold(uint8_t value);
+    /** @brief Забирает запрос изменения паузы. @param seconds Секунды. @return Есть запрос. */
+    bool pop_tech_pause(uint8_t& seconds);
+    /** @brief Публикует сохранённую паузу. @param seconds Секунды. @return Ничего. */
+    void set_tech_pause(uint8_t seconds);
     /** @brief Извлекает событие связи без ожидания подписки.
      * @param event Приёмник. @return true при получении события. */
     bool pop_connection(BleConnectionEvent& event);

@@ -1,4 +1,4 @@
-/*   Еще по работам.
+/*
  * - Реализовать возможность настройки технологической паузы
  * - Реализовать настройку интервала микроциклов, чтобы можно было выбирать.
  * - Реализовать процент заполнения журанала, и выводить данные варнинг если больше 80, что пора забирать данные
@@ -20,7 +20,15 @@
  * [x] Добавить cохраненение настроек регистратора в NVS
  * 
  * [x] Изменение записи в флеш памяти.
- * [x] Изменение записи от приложения
+ * [x] Изменение записи от приложения.
+ * 
+ * [x] Добавить характеристику настройки ток холостого хода, А. Выше этого порога считается начало рабочего цикла.
+ * [] Добавить характеристику время технологической паузы, сек.
+ * 
+ * [] Добавить характеристику время удержания > холостого хода, мс
+ * [] Частота сохранения микроциклов в журнал, раз/сек
+ * [] Ток перегрузки инструмента, А 
+ * [] Поправить RTC время, добавить возможность читать значение.
  */
 
 #include <Arduino.h>
@@ -53,6 +61,24 @@ static void settings_task()
   RegSettings next = reg.settings;
   bool changed = ble.pop_identifier(false, next.object_id);
   changed = ble.pop_identifier(true, next.tool_id) || changed;
+  uint8_t pause_seconds = 0;
+  if (ble.pop_tech_pause(pause_seconds)) {
+    next.tech_pause_time_sec = pause_seconds;
+    changed = true;
+  }
+  uint8_t threshold = 0;
+  if (ble.pop_idle_threshold(threshold)) {
+    RegSettings candidate = next;
+    candidate.idle_current = threshold / 10.0f;
+    if (candidate.idle_threshold_a() < next.overload_current_a) {
+      next = candidate;
+      changed = true;
+    } else {
+      #if BLE_SERIAL
+        Serial.println("[BLE] Idle threshold must be below overload current");
+      #endif
+    }
+  }
   static uint32_t last_check = 0;
   const uint32_t now = millis();
   if (!changed && now - last_check < 1000U) return;
@@ -60,6 +86,8 @@ static void settings_task()
   if (settings_available && settings_save(next)) {
     reg.settings = next;
     ble.set_identifiers(next.object_id, next.tool_id);
+    ble.set_idle_threshold(static_cast<uint8_t>(lroundf(next.idle_current * 10)));
+    ble.set_tech_pause(next.tech_pause_time_sec);
   }
 }
 
@@ -157,6 +185,8 @@ void setup()
   Serial.begin(9600);
   settings_available = settings_load(reg.settings);
   ble.set_identifiers(reg.settings.object_id, reg.settings.tool_id);
+  ble.set_idle_threshold(static_cast<uint8_t>(lroundf(reg.settings.idle_current * 10)));
+  ble.set_tech_pause(reg.settings.tech_pause_time_sec);
 
   i2c_scan();
   rtc_hardware_check();

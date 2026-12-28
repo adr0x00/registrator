@@ -22,7 +22,7 @@
 #define DEFAULT_SETTINGS_OVERLOAD_CURRENT_A         20.0f   /* Ток перегрузки инструмента, А */
 #define DEFAULT_SETTINGS_OVERLOAD_DURATION_SEC      5u      /* Длительность перегрузки для фиксации, сек */
 #define DEFAULT_SETTINGS_POWER_LOSS_CONFIRM_TIME_MS 5000u   /* Задержка подтверждения потери сети, мс */
-#define DEFAULT_SETTINGS_SAVE_SAMPLE_PER_SEC        10u     /* Частота сохранения в журнал, раз/сек */
+#define DEFAULT_SETTINGS_SAVE_SAMPLE_PER_SEC        10u     /* Частота сохранения микроциклов в журнал, раз/сек */
 
 /* MACRO -----------------------------------------------------------------------------*/
 
@@ -44,9 +44,17 @@ enum class MainsStatus {
 struct RegSettings {
     uint8_t object_id = 0;
     uint8_t tool_id = 0;
-    float    idle_current               = DEFAULT_SETTINGS_IDLE_CURRENT;
+    float    idle_current               = 0; // 0 — использовать заводской порог.
+    /** @brief Возвращает рабочий порог с учётом сброса. @return Ток в амперах. */
+    float idle_threshold_a() const {
+        return idle_current > 0 ? idle_current : DEFAULT_SETTINGS_IDLE_CURRENT;
+    }
     uint32_t idle_hold_time_ms          = DEFAULT_SETTINGS_IDLE_HOLD_TIME_MS;
-    uint32_t tech_pause_time_sec        = DEFAULT_SETTINGS_TECH_PAUSE_TIME_SEC;
+    uint32_t tech_pause_time_sec        = 0; // 0 — заводская пауза.
+    /** @brief Возвращает длительность паузы с учётом сброса. @return Время в секундах. */
+    uint32_t tech_pause_seconds() const {
+        return tech_pause_time_sec ? tech_pause_time_sec : DEFAULT_SETTINGS_TECH_PAUSE_TIME_SEC;
+    }
     float    overload_current_a         = DEFAULT_SETTINGS_OVERLOAD_CURRENT_A;
     uint32_t overload_duration_sec      = DEFAULT_SETTINGS_OVERLOAD_DURATION_SEC;
     uint32_t power_loss_confirm_time_ms = DEFAULT_SETTINGS_POWER_LOSS_CONFIRM_TIME_MS;

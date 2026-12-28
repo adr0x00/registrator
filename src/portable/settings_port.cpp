@@ -13,7 +13,7 @@ uint32_t saved[10] = {};
  * @param s Настройки. @return true при допустимых значениях. */
 bool valid(const RegSettings& s) {
     return std::isfinite(s.idle_current) && s.idle_current >= 0 &&
-           std::isfinite(s.overload_current_a) && s.overload_current_a > s.idle_current &&
+           std::isfinite(s.overload_current_a) && s.overload_current_a > s.idle_threshold_a() &&
            s.tech_pause_time_sec <= UINT32_MAX / 1000U &&
            s.overload_duration_sec <= UINT32_MAX / 1000U &&
            s.save_sample_per_sec > 0 && s.save_sample_per_sec <= 1000;
